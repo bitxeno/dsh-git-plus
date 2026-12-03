@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Git 面板",
-    "description": "在 Web GUI 里提供 IDE 风格的 Git 面板：分支与提交历史总览、未提交变更的提交与 amend、差异统计，以及输入框上的 zsh 风格分支标记。"
+    "title": "Git Plus",
+    "description": "在 Web GUI 里提供 Git 侧栏：Local Changes / All Commits 视图，分支、标签与 Stash 管理，fetch / pull / push，带冲突处理的合并，以及输入框上的分支标记。"
   }
 }
