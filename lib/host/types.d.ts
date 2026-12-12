@@ -157,8 +157,16 @@ export type GitAction = {
 } | {
     readonly kind: 'delete-branch';
     readonly name: string;
-    readonly force?: boolean; /** Also delete `<name>` on `<remote>` (`git push <remote> --delete`). */
+    readonly force?: boolean;
+    /** Also delete `<name>` on `<remote>` (`git push <remote> --delete`). */
     readonly remote?: string;
+    /**
+     * Absolute path of the work tree holding this branch. `git branch -d`
+     * refuses a branch that is checked out anywhere, so when this is set the
+     * host removes that work tree first (`git worktree remove`), then deletes
+     * the branch.
+     */
+    readonly worktree?: string;
 } | {
     readonly kind: 'delete-remote-branch';
     readonly remote: string;
@@ -233,6 +241,11 @@ export type GitAction = {
 } | {
     readonly kind: 'reveal';
     readonly path: string;
+}
+/** Reveal a work-tree path (absolute, outside the repo) in the file manager. */
+ | {
+    readonly kind: 'worktree-reveal';
+    readonly path: string;
 } | {
     readonly kind: 'write-file';
     readonly path: string;
@@ -243,9 +256,22 @@ export type GitAction = {
     readonly autostash?: boolean;
 } | {
     readonly kind: 'worktree-add';
+    /** Absolute path for the new work tree. */
     readonly path: string;
+    /** Existing branch / commit-ish to check out (omit with newBranch/detach). */
     readonly branch?: string;
+    /** Create and check out a new branch here (`-b`). */
     readonly newBranch?: string;
+    /** Detach HEAD in the new work tree (`--detach`). */
+    readonly detach?: boolean;
+    /** Override the safety checks (`--force`). */
+    readonly force?: boolean;
+} | {
+    readonly kind: 'worktree-remove';
+    readonly path: string;
+    readonly force?: boolean;
+} | {
+    readonly kind: 'worktree-prune';
 };
 export type GitErrorCode = 'cwd-unavailable' | 'not-a-git-repo' | 'git-unavailable' | 'invalid-path' | 'invalid-name' | 'git-error' | 'timeout' | 'cancelled' | 'empty-message' | 'local-changes-block' | 'conflicted' | 'no-remote' | 'not-implemented';
 export type GitActionResult = {
@@ -327,6 +353,8 @@ export type GitQuery = {
 } | {
     readonly kind: 'worktree-stats';
 } | {
+    readonly kind: 'worktree-list';
+} | {
     readonly kind: 'stash-list';
 } | {
     readonly kind: 'conflicts';
@@ -385,6 +413,35 @@ export interface GitBranch {
      * the sidebar leaves those rows unmarked.
      */
     readonly onRemote?: boolean;
+    /**
+     * Absolute path of the *other* work tree that currently has this branch
+     * checked out, when one does. `git checkout` refuses such a branch
+     * ("already used by worktree at ..."), so the sidebar blocks the checkout
+     * up front and points at that tree instead of letting the command fail.
+     * `undefined` means no other work tree holds it (the normal case).
+     */
+    readonly checkedOutAt?: string;
+}
+/**
+ * One entry from `git worktree list --porcelain`. The sidebar's Worktrees group
+ * renders these; `isMain`/`isCurrent` are filled in by the host from context
+ * (first record / the work tree that owns the session's repo root).
+ */
+export interface GitWorktree {
+    /** Absolute path of the work tree. */
+    readonly path: string;
+    /** Full HEAD sha; null for a bare work tree. */
+    readonly head: string | null;
+    /** Short branch name (refs/heads/ stripped); null when detached or bare. */
+    readonly branch: string | null;
+    readonly bare: boolean;
+    readonly detached: boolean;
+    readonly locked: boolean;
+    readonly prunable: boolean;
+    /** The primary work tree (the first record in `git worktree list`). */
+    readonly isMain: boolean;
+    /** The work tree whose root is the session's repo root. */
+    readonly isCurrent: boolean;
 }
 export interface WorktreeStats {
     readonly fileCount: number;
@@ -443,6 +500,9 @@ export type GitQueryResult = {
 } | {
     readonly kind: 'worktree-stats';
     readonly stats: WorktreeStats;
+} | {
+    readonly kind: 'worktree-list';
+    readonly worktrees: readonly GitWorktree[];
 } | {
     readonly kind: 'dir-list';
     readonly path: string;

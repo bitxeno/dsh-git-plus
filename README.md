@@ -31,16 +31,17 @@ The same command updates an existing installation; append `@<version>` to pin on
 
 The panel lives in the conversation view as the **Git Plus** tab.
 
-**Sidebar** — top nav switches between *Local Changes* and *All Commits*; beneath it a sync toolbar (fetch / pull / push), then the collapsible *Branches / Tags / Stashes / Remotes* groups:
+**Sidebar** — top nav switches between *Local Changes* and *All Commits*; beneath it a sync toolbar (fetch / pull / push), then the collapsible *Worktrees / Branches / Tags / Stashes / Remotes* groups:
 
 - **Fetch** — pick a remote or fetch all (`--prune` always on).
 - **Pull** — pick the remote and remote branch (defaults to the upstream), see the target branch, opt into `--rebase` and `--autostash`.
 - **Push** — pick the local branch and the target `remote/branch` (creating a branch on the remote is one select away); tracking reference (`--set-upstream`) shows only for new remote branches, with optional `--tags` and `--force`.
 - Branch rows show ahead/behind counts; a greyed icon marks branches with no remote counterpart. Click a branch/tag to filter All Commits, double-click to check it out, right-click for the row menu (checkout, merge, create branch/tag here, copy, delete).
+- **Worktrees** — lists linked work trees (the primary checkout stays under Branches, so a single-checkout repo shows no group). Create one from the group's right-click menu, a branch row, or an existing work tree; double-click a row to open its folder, right-click to copy the path, branch off it, or remove it (`--force` when it has uncommitted changes). A branch checked out in another work tree is marked, and checking it out here opens that tree instead of failing.
 - Both Branches and Remotes fold `/`-separated names into folders, with the default branch first (the local default branch; `origin/main` under Remotes). In Remotes the default branch stays inside its own remote folder and leads it — it is never lifted out of `origin`.
 - Stash rows apply / pop / drop (drop arms with a second click).
 
-When the panel is narrow — a phone, or a desktop window dragged thin (measured on the panel itself, not the viewport) — the sidebar collapses into a permanent icon rail: the top cell opens the drawer, the next two switch views directly without opening anything, and the four group icons open the drawer already expanded and scrolled to that group. The drawer overlays the content rather than squeezing it; tapping a branch/tag, opening a dialog, tapping the backdrop, or pressing `Esc` closes it.
+When the panel is narrow — a phone, or a desktop window dragged thin (measured on the panel itself, not the viewport) — the sidebar collapses into a permanent icon rail: the top cell opens the drawer, the next two switch views directly without opening anything, and the group icons open the drawer already expanded and scrolled to that group (Worktrees appears only when a linked work tree exists). The drawer overlays the content rather than squeezing it; tapping a branch/tag, opening a dialog, tapping the backdrop, or pressing `Esc` closes it.
 
 **Local Changes** — stage / unstage / discard per file or in bulk, commit with amend, per-file diffs.
 

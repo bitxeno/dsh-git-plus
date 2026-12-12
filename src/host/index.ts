@@ -20,12 +20,12 @@ import type { GitActionRequest, GitActionResult, GitQueryRequest, GitQueryRespon
 export type {
   GitSnapshot, GitSnapshotResult, GitSnapshotRequest, GitFailure, GitCommit, GraphCommit, GitRef,
   GitChange, GitChangeStatus, GitAction, GitActionRequest, GitActionResult, GitErrorCode,
-  GitQuery, GitQueryRequest, GitQueryResponse, GitQueryResult, GitBranch, GitFileStat, WorktreeStats,
+  GitQuery, GitQueryRequest, GitQueryResponse, GitQueryResult, GitBranch, GitFileStat, WorktreeStats, GitWorktree,
   GitVersionRequest, GitVersionInfo, DiffViewMode, DirEntry, StashEntry, GitOperationState, GitOperationKind,
 } from './types.ts'
 export { normalizeConfig, DEFAULT_CONFIG, snapshotForSession, resolveWorkspace } from './core.ts'
 export { createGitRunner } from './git.ts'
-export { parseStatus, parseGraphLog, parseBranches, parseNameStatus, parseStashList, sumNumstat } from './parser.ts'
+export { parseStatus, parseGraphLog, parseBranches, parseNameStatus, parseStashList, parseWorktrees, sumNumstat } from './parser.ts'
 export { extractRepoAvatars, isGhPathName } from './github.ts'
 export { isSafePath, planAction, runAction, isNetworkCommand } from './actions.ts'
 export { runQuery, detectOperation } from './queries.ts'

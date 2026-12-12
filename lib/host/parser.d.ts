@@ -2,7 +2,7 @@
  * git output parsers: porcelain status, log, branch, numstat, name-status.
  * Pure functions over raw stdout, no I/O.
  */
-import type { GitBranch, GitChange, GitFileStat, GraphCommit, GitRef, StashEntry, AuthorInfo } from './types.ts';
+import type { GitBranch, GitChange, GitFileStat, GitWorktree, GraphCommit, GitRef, StashEntry, AuthorInfo } from './types.ts';
 /**
  * Parse `git status --porcelain=v1 -z`. A mixed XY (both non-space, e.g. MM)
  * is split into a staged side (X) and an unstaged side (Y). Untracked (??) is
@@ -58,6 +58,23 @@ export declare function markRemotePresence(local: readonly GitBranch[], remote: 
 export declare function parseRemoteUrls(stdout: string): Record<string, string>;
 /** Parse `git for-each-ref` tag lines: `name\0shortHash` per line. */
 export declare function parseTags(stdout: string): GitBranch[];
+/**
+ * Parse `git worktree list --porcelain`: records are blank-line separated and
+ * each line is `key value` (or a bare flag key such as `bare` / `detached` /
+ * `locked` / `prunable`). `isMain`/`isCurrent` are not in the output — the host
+ * fills them from context — so this returns the raw fields only.
+ */
+export declare function parseWorktrees(stdout: string): Omit<GitWorktree, 'isMain' | 'isCurrent'>[];
+/**
+ * Mark local branches that another work tree currently has checked out.
+ *
+ * `git checkout <branch>` fails when that branch is live in a different work
+ * tree ("already used by worktree at ..."), so the sidebar needs to know which
+ * branches those are *before* offering a checkout. `worktrees` is the parsed
+ * `git worktree list`; `root` is the session's own work-tree root, whose branch
+ * is excluded (checking that one out again is a no-op, not a conflict).
+ */
+export declare function markWorktreeCheckouts(local: readonly GitBranch[], worktrees: readonly Pick<GitWorktree, 'path' | 'branch' | 'isCurrent'>[], root: string): GitBranch[];
 /** Parse `git log --format=%an%x00%ae` author lines: first-seen email wins. */
 export declare function parseAuthors(stdout: string): AuthorInfo[];
 /**

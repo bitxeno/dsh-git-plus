@@ -7,9 +7,9 @@ import { join, sep } from 'node:path'
 import type { SnapshotDeps, GitPanelConfig } from './core.ts'
 import { mapWorkspaceFailure, resolveBrowseRoot, resolveWorkspace, runCommand, snapshotForSession } from './core.ts'
 import { isSafePath, isSafeRemoteUrl, isSafeRev } from './validate.ts'
-import { parseAuthors, parseBranches, parseBranchHeader, parseGraphLog, parseNameStatus, parseStashList, parseStatus, parseTags, markRemotePresence, parseRemoteUrls, stripRefNamespace } from './parser.ts'
+import { parseAuthors, parseBranches, parseBranchHeader, parseGraphLog, parseNameStatus, parseStashList, parseStatus, parseTags, markRemotePresence, markWorktreeCheckouts, parseRemoteUrls, parseWorktrees, stripRefNamespace } from './parser.ts'
 import { extractRepoAvatars, getCachedAvatars, isGhPathName, setCachedAvatars } from './github.ts'
-import type { DirEntry, GitBranch, GitCommit, GitFileStat, GitQueryRequest, GitQueryResponse, GraphCommit } from './types.ts'
+import type { DirEntry, GitBranch, GitCommit, GitFileStat, GitQueryRequest, GitQueryResponse, GitWorktree, GraphCommit } from './types.ts'
 import { imageMimeFor } from './types.ts'
 
 const GRAPH_FORMAT = '--format=%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%D%x1f%s%x1e'
@@ -57,6 +57,7 @@ export async function runQuery(
       case 'authors': return await queryAuthors(deps, root)
       case 'last-commit-message': return await queryLastCommitMessage(deps, root)
       case 'worktree-stats': return await queryWorktreeStats(deps, config, request.sessionId)
+      case 'worktree-list': return await queryWorktrees(deps, root)
       case 'stash-list': return await queryStashList(deps, root)
       case 'conflicts': return await queryConflicts(deps, root)
       case 'operation-state': return await queryOperationState(deps, root)
@@ -550,13 +551,16 @@ async function queryBranches(deps: SnapshotDeps, root: string): Promise<GitQuery
   // `Go` vs tag `go` comes back as `heads/Go`). The per-query namespace makes
   // one exact strip possible.
   const fmt = '--format=%(refname)%00%(objectname:short)%00%(upstream:track)%00%(upstream)'
-  const [localRes, remoteRes, currentRes, defaultRes, remotesRes, remoteUrlsRes] = await Promise.all([
+  const [localRes, remoteRes, currentRes, defaultRes, remotesRes, remoteUrlsRes, worktreesRes] = await Promise.all([
     runCommand(deps.run, ['git', 'for-each-ref', '--sort=-committerdate', fmt, 'refs/heads'], root, 'branches-local', deps.signal),
     runCommand(deps.run, ['git', 'for-each-ref', '--sort=-committerdate', fmt, 'refs/remotes'], root, 'branches-remote', deps.signal),
     runCommand(deps.run, ['git', 'symbolic-ref', '--quiet', '--short', 'HEAD'], root, 'branch-current', deps.signal),
     runCommand(deps.run, ['git', 'symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], root, 'branch-default', deps.signal),
     runCommand(deps.run, ['git', 'remote'], root, 'remotes', deps.signal),
     runCommand(deps.run, ['git', 'remote', '-v'], root, 'remotes-verbose', deps.signal),
+    // Which branches another work tree has checked out — `git checkout` refuses
+    // those, so the sidebar must know before offering it.
+    runCommand(deps.run, ['git', 'worktree', 'list', '--porcelain'], root, 'worktree-list', deps.signal),
   ])
   const localRaw: GitBranch[] = 'run' in localRes && localRes.run.exitCode === 0
     ? parseBranches(localRes.run.stdout).map((b) => ({
@@ -583,7 +587,13 @@ async function queryBranches(deps: SnapshotDeps, root: string): Promise<GitQuery
   // local-only — including when the repo has never been fetched, where the
   // remote holds none of our branches. With no remote configured the flag stays
   // `undefined` (nothing to be absent from).
-  const local = markRemotePresence(localRaw, remote, remotes)
+  const marked = markRemotePresence(localRaw, remote, remotes)
+  // Then flag branches a *different* work tree has checked out. The session's
+  // own root is excluded (that branch is the current one, not a conflict).
+  const worktrees = 'run' in worktreesRes && worktreesRes.run.exitCode === 0
+    ? parseWorktrees(worktreesRes.run.stdout).map((w, i) => ({ ...w, isMain: i === 0, isCurrent: false }))
+    : []
+  const local = worktrees.length > 0 ? markWorktreeCheckouts(marked, worktrees, root) : marked
   const current = 'run' in currentRes && currentRes.run.exitCode === 0 ? currentRes.run.stdout.trim() || null : null
   let defaultBranch: string | null = null
   if ('run' in defaultRes && defaultRes.run.exitCode === 0) {
@@ -627,6 +637,27 @@ async function queryWorktreeStats(
   const snapshot = await snapshotForSession(deps, config, sessionId)
   if (!snapshot.ok) return { ok: false, error: { code: 'git-error', message: 'snapshot failed' } }
   return { ok: true, value: { kind: 'worktree-stats', stats: snapshot.value.stats } }
+}
+
+/**
+ * List the repository's work trees. `git worktree list --porcelain` gives the
+ * raw records (first = primary); we add `isMain` (first record) and
+ * `isCurrent` (whose realpath equals the session's repo root) for the sidebar.
+ * A failed command degrades to an empty list rather than an error, so the
+ * Worktrees group simply stays hidden.
+ */
+async function queryWorktrees(deps: SnapshotDeps, root: string): Promise<GitQueryResponse> {
+  const res = await runCommand(deps.run, ['git', 'worktree', 'list', '--porcelain'], root, 'worktree-list', deps.signal)
+  if (!('run' in res) || res.run.exitCode !== 0) return { ok: true, value: { kind: 'worktree-list', worktrees: [] } }
+  const raw = parseWorktrees(res.run.stdout)
+  // Resolve each path's realpath once; a failed realpath falls back to the raw
+  // path so a stale/missing record can't throw the whole listing away.
+  const worktrees: GitWorktree[] = await Promise.all(raw.map(async (w, i) => {
+    let real = w.path
+    try { real = await deps.fs.realpath(w.path) } catch { real = w.path }
+    return { ...w, isMain: i === 0, isCurrent: real === root }
+  }))
+  return { ok: true, value: { kind: 'worktree-list', worktrees } }
 }
 
 async function queryStashList(deps: SnapshotDeps, root: string): Promise<GitQueryResponse> {

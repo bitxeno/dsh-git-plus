@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseStashList, pickDefaultRemote, planAction, planContinueAbort, resolvePushRemote, parseBranches, parseAuthors, partitionUntracked, markRemotePresence, isNetworkCommand, isEmptyCherryPick, renameStashReflogEntry, stashReflogMessage, isSafeIgnorePattern, escapeIgnorePattern, extensionPattern, ignorePatternsForFile, ignorePatternForDir, parseMergeTreeConflicts, buildChangeMenuItems, buildSelectionMenuItems, rowKeyOf, dirKeyOf, isRowInSelection, isSelectedDirAlive, resolveMenuTarget } from '../../lib/testkit.mjs'
+import { parseStashList, pickDefaultRemote, planAction, planContinueAbort, resolvePushRemote, parseBranches, parseAuthors, partitionUntracked, markRemotePresence, isNetworkCommand, isEmptyCherryPick, renameStashReflogEntry, stashReflogMessage, isSafeIgnorePattern, escapeIgnorePattern, extensionPattern, ignorePatternsForFile, ignorePatternForDir, parseMergeTreeConflicts, buildChangeMenuItems, buildSelectionMenuItems, rowKeyOf, dirKeyOf, isRowInSelection, isSelectedDirAlive, resolveMenuTarget, parseWorktrees, isSafeWorktreePath, markWorktreeCheckouts } from '../../lib/testkit.mjs'
 
 describe('parseStashList', () => {
   it('parses stash entries', () => {
@@ -50,6 +50,30 @@ describe('planAction git-plus', () => {
     ])
     assert.ok('error' in planAction({ kind: 'delete-branch', name: '-evil', remote: 'origin' }, false))
     assert.ok('error' in planAction({ kind: 'delete-branch', name: 'foo', remote: '-evil' }, false))
+  })
+  it('removes the holding worktree before deleting its branch', () => {
+    // git refuses "cannot delete branch ... used by worktree at ...", so the
+    // worktree remove must come first.
+    const plan = planAction({ kind: 'delete-branch', name: 'feat-x', worktree: '/repo/wt' }, false)
+    assert.deepEqual(plan.argv, [
+      ['git', 'worktree', 'remove', '/repo/wt'],
+      ['git', 'branch', '-d', '--end-of-options', 'feat-x'],
+    ])
+    // force reaches both steps: -D for the branch, --force for the dirty tree.
+    const forced = planAction({ kind: 'delete-branch', name: 'feat-x', worktree: '/repo/wt', force: true }, false)
+    assert.deepEqual(forced.argv, [
+      ['git', 'worktree', 'remove', '--force', '/repo/wt'],
+      ['git', 'branch', '-D', '--end-of-options', 'feat-x'],
+    ])
+    // worktree + remote: order is worktree, branch, push.
+    const full = planAction({ kind: 'delete-branch', name: 'feat-x', worktree: '/repo/wt', remote: 'origin' }, false)
+    assert.deepEqual(full.argv, [
+      ['git', 'worktree', 'remove', '/repo/wt'],
+      ['git', 'branch', '-d', '--end-of-options', 'feat-x'],
+      ['git', 'push', '--delete', '--end-of-options', 'origin', 'feat-x'],
+    ])
+    // An unsafe worktree path is rejected before any command runs.
+    assert.equal(planAction({ kind: 'delete-branch', name: 'feat-x', worktree: 'rel/wt' }, false).error, 'invalid-path')
   })
   it('plans reset-branch per mode', () => {
     for (const [mode, flag] of [['soft', '--soft'], ['mixed', '--mixed'], ['hard', '--hard']]) {
@@ -251,11 +275,11 @@ describe('planAction git-plus', () => {
     const failed = { ...deps, run: { run: async () => ({ exitCode: 128, stdout: '', stderr: 'fatal', timedOut: false, cancelled: false, stdoutLossy: false }) } }
     assert.equal(await resolvePushRemote(failed, '/x'), null)
   })
-  it('stubs rebase/worktree as not-implemented (V2)', () => {
+  it('stubs rebase as not-implemented (V2) but implements worktree-add', () => {
     const r = planAction({ kind: 'rebase', onto: 'main' }, false)
     assert.ok('error' in r && r.error === 'not-implemented')
     const w = planAction({ kind: 'worktree-add', path: '/tmp/x' }, false)
-    assert.ok('error' in w && w.error === 'not-implemented')
+    assert.deepEqual(w.argv, [['git', 'worktree', 'add', '/tmp/x']])
   })
   it('routes merge-continue/abort planning through runAction', () => {
     assert.ok('error' in planAction({ kind: 'merge-abort' }, false))
@@ -338,6 +362,145 @@ describe('partitionUntracked', () => {
       partitionUntracked(['docs/imagery/x.png'], untracked),
       { untracked: [], tracked: ['docs/imagery/x.png'] },
     )
+  })
+})
+
+describe('parseWorktrees', () => {
+  it('parses primary + linked work trees, stripping the branch namespace', () => {
+    const out = parseWorktrees([
+      'worktree /repo/main',
+      'HEAD 26ceb38394960770ddc325fca0eef15d083d6333',
+      'branch refs/heads/main',
+      '',
+      'worktree /repo/feature-x',
+      'HEAD abc1234',
+      'branch refs/heads/feature/x',
+      '',
+    ].join('\n'))
+    assert.equal(out.length, 2)
+    assert.equal(out[0].path, '/repo/main')
+    assert.equal(out[0].head, '26ceb38394960770ddc325fca0eef15d083d6333')
+    assert.equal(out[0].branch, 'main')
+    assert.equal(out[1].branch, 'feature/x')
+    assert.equal(out[1].detached, false)
+  })
+
+  it('flags detached / locked / prunable / bare records', () => {
+    const out = parseWorktrees([
+      'worktree /repo/detached',
+      'HEAD def5678',
+      'detached',
+      '',
+      'worktree /repo/locked',
+      'HEAD aaa',
+      'branch refs/heads/locked',
+      'locked',
+      '',
+      'worktree /repo/gone',
+      'HEAD 0000000',
+      'prunable gitdir file points to non-existent location',
+      '',
+      'worktree /repo/bare',
+      'bare',
+      '',
+    ].join('\n'))
+    assert.equal(out.length, 4)
+    assert.equal(out[0].detached, true)
+    assert.equal(out[0].branch, null)
+    assert.equal(out[1].locked, true)
+    assert.equal(out[2].prunable, true)
+    assert.equal(out[3].bare, true)
+    assert.equal(out[3].head, null)
+  })
+
+  it('drops empty blocks and records without a path', () => {
+    assert.deepEqual(parseWorktrees('\n\n'), [])
+    assert.deepEqual(parseWorktrees('HEAD abc\nbranch refs/heads/x\n'), [])
+  })
+})
+
+describe('isSafeWorktreePath', () => {
+  it('accepts absolute paths', () => {
+    assert.equal(isSafeWorktreePath('/repo/wt'), true)
+    assert.equal(isSafeWorktreePath('/Users/me/proj-feature'), true)
+  })
+  it('rejects relative, empty, dash-leading, traversal, control chars', () => {
+    assert.equal(isSafeWorktreePath('repo/wt'), false)
+    assert.equal(isSafeWorktreePath(''), false)
+    assert.equal(isSafeWorktreePath('-rf'), false)
+    assert.equal(isSafeWorktreePath('/repo/../etc'), false)
+    assert.equal(isSafeWorktreePath('/repo/wt\nx'), false)
+  })
+})
+
+describe('planAction worktree', () => {
+  it('plans worktree-add with -b, start point, --force, --detach', () => {
+    const plan = planAction({ kind: 'worktree-add', path: '/repo/wt', newBranch: 'feature/x', branch: 'main', force: true }, false)
+    assert.deepEqual(plan.argv, [['git', 'worktree', 'add', '--force', '-b', 'feature/x', '/repo/wt', 'main']])
+  })
+  it('plans detached worktree-add', () => {
+    const plan = planAction({ kind: 'worktree-add', path: '/repo/wt', detach: true }, false)
+    assert.deepEqual(plan.argv, [['git', 'worktree', 'add', '--detach', '/repo/wt']])
+  })
+  it('rejects a relative worktree path', () => {
+    const plan = planAction({ kind: 'worktree-add', path: 'rel/wt' }, false)
+    assert.equal(plan.error, 'invalid-path')
+  })
+  it('plans worktree-remove with --force', () => {
+    const plan = planAction({ kind: 'worktree-remove', path: '/repo/wt', force: true }, false)
+    assert.deepEqual(plan.argv, [['git', 'worktree', 'remove', '--force', '/repo/wt']])
+  })
+  it('plans worktree-prune', () => {
+    const plan = planAction({ kind: 'worktree-prune' }, false)
+    assert.deepEqual(plan.argv, [['git', 'worktree', 'prune']])
+  })
+  it('opens a worktree directory (not just reveals it) and requires an absolute path', () => {
+    // `open <dir>` enters the folder; `open -R` would only select it in Finder.
+    assert.deepEqual(planAction({ kind: 'worktree-reveal', path: '/repo/wt' }, false, 'darwin').argv, [['open', '/repo/wt']])
+    assert.deepEqual(planAction({ kind: 'worktree-reveal', path: '/repo/wt' }, false, 'win32').argv, [['explorer', '/repo/wt']])
+    assert.deepEqual(planAction({ kind: 'worktree-reveal', path: '/repo/wt' }, false, 'linux').argv, [['xdg-open', '/repo/wt']])
+    // The repo-relative reveal rule would reject this same absolute path.
+    assert.equal(planAction({ kind: 'reveal', path: '/repo/wt' }, false, 'darwin').error, 'invalid-path')
+    assert.equal(planAction({ kind: 'worktree-reveal', path: 'rel/wt' }, false, 'darwin').error, 'invalid-path')
+  })
+})
+
+describe('markWorktreeCheckouts', () => {
+  const branch = (name) => ({ name, shortHash: 'abc1234' })
+
+  it('flags a branch another work tree has checked out', () => {
+    const local = [branch('main'), branch('feature/x')]
+    const worktrees = [
+      { path: '/repo', branch: 'main', isCurrent: true },
+      { path: '/repo-wt', branch: 'feature/x', isCurrent: false },
+    ]
+    const out = markWorktreeCheckouts(local, worktrees, '/repo')
+    assert.equal(out[0].checkedOutAt, undefined)   // the session's own branch
+    assert.equal(out[1].checkedOutAt, '/repo-wt')  // blocked elsewhere
+  })
+
+  it('excludes the session root even when isCurrent was not set', () => {
+    const local = [branch('main')]
+    const worktrees = [{ path: '/repo', branch: 'main', isCurrent: false }]
+    const out = markWorktreeCheckouts(local, worktrees, '/repo')
+    assert.equal(out[0].checkedOutAt, undefined)
+  })
+
+  it('ignores detached work trees and leaves unrelated branches untouched', () => {
+    const local = [branch('main'), branch('other')]
+    const worktrees = [
+      { path: '/repo', branch: 'main', isCurrent: true },
+      { path: '/repo-det', branch: null, isCurrent: false },
+    ]
+    const out = markWorktreeCheckouts(local, worktrees, '/repo')
+    assert.deepEqual(out.map((b) => b.checkedOutAt), [undefined, undefined])
+  })
+
+  it('returns copies (never mutates the input)', () => {
+    const local = [branch('main')]
+    const out = markWorktreeCheckouts(local, [{ path: '/repo', branch: 'main', isCurrent: true }], '/repo')
+    assert.notEqual(out[0], local[0])
+    assert.equal('checkedOutAt' in local[0], false)
   })
 })
 

@@ -8,11 +8,11 @@
 import { createElement as h } from 'react'
 import type { JSX } from 'react'
 import type { GitKey } from './locales'
-import { BranchIcon, CommitIcon, DiffIcon, PanelLeftIcon, RemoteIcon, StashIcon, TagIcon } from './icons'
+import { BranchIcon, CommitIcon, DiffIcon, PanelLeftIcon, RemoteIcon, StashIcon, TagIcon, WorktreeIcon } from './icons'
 import { Tip } from './Tip'
 
 /** Which sidebar group a group icon opens in the drawer. */
-export type RailGroup = 'branches' | 'tags' | 'stashes' | 'remotes'
+export type RailGroup = 'worktrees' | 'branches' | 'tags' | 'stashes' | 'remotes'
 
 export interface SidebarRailProps {
   /** Current view; its icon renders active. */
@@ -21,6 +21,8 @@ export interface SidebarRailProps {
   readonly changeCount: number
   /** The group the drawer is currently showing, or null when collapsed. */
   readonly openGroup: RailGroup | null
+  /** Number of linked work trees (0 hides the Worktrees icon). */
+  readonly worktreeCount: number
   readonly onSelectView: (view: 'local' | 'commits') => void
   readonly onOpenGroup: (group: RailGroup) => void
   readonly onToggleDrawer: () => void
@@ -28,7 +30,7 @@ export interface SidebarRailProps {
 }
 
 export function SidebarRail(props: SidebarRailProps): JSX.Element {
-  const { view, changeCount, openGroup, onSelectView, onOpenGroup, onToggleDrawer, t } = props
+  const { view, changeCount, openGroup, worktreeCount, onSelectView, onOpenGroup, onToggleDrawer, t } = props
   const drawerOpen = openGroup !== null
   const cell = (
     key: string,
@@ -60,6 +62,7 @@ export function SidebarRail(props: SidebarRailProps): JSX.Element {
     cell('local', t('side.local'), h(DiffIcon, { size: 20 }), view === 'local', changeCount, () => onSelectView('local')),
     cell('commits', t('side.commits'), h(CommitIcon, { size: 20 }), view === 'commits', null, () => onSelectView('commits')),
     h('div', { key: 'sep', className: 'gp-srail__sep' }),
+    worktreeCount > 0 ? cell('worktrees', t('side.worktrees'), h(WorktreeIcon, { size: 20 }), openGroup === 'worktrees', null, () => onOpenGroup('worktrees')) : null,
     cell('branches', t('side.branches'), h(BranchIcon, { size: 20 }), openGroup === 'branches', null, () => onOpenGroup('branches')),
     cell('tags', t('side.tags'), h(TagIcon, { size: 20 }), openGroup === 'tags', null, () => onOpenGroup('tags')),
     cell('stashes', t('side.stashes'), h(StashIcon, { size: 20 }), openGroup === 'stashes', null, () => onOpenGroup('stashes')),

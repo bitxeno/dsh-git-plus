@@ -21,3 +21,9 @@ export declare function isSafeRemoteName(name: string): boolean;
  */
 export declare function isSafeRemoteUrl(url: string): boolean;
 export declare function isSafeIgnorePattern(pattern: string): boolean;
+/**
+ * A work-tree path for `git worktree add/remove`: must be absolute (a work tree
+ * lives outside the current one), no control characters/newlines, no leading
+ * `-` (would be read as a git option), and no `..` segment.
+ */
+export declare function isSafeWorktreePath(path: string): boolean;

@@ -24,6 +24,20 @@ export function TagIcon({ size }: IconProps): JSX.Element {
   return svg([h('path', { key: 'a', d: 'M2 7V3h4l8 8-4 4z' }), h('circle', { key: 'b', cx: 4.5, cy: 5.5, r: 0.8, fill: 'currentColor' })], size)
 }
 
+/**
+ * Worktree — Microsoft Codicons' `worktree` glyph (16×16, filled), used for the
+ * sidebar's Worktrees group and its rows. Drawn with `fill="currentColor"` and
+ * no stroke, unlike the outline icons above, because the source path is a
+ * solid shape: adding a stroke would fatten it at these sizes.
+ */
+export function WorktreeIcon({ size }: IconProps): JSX.Element {
+  return h('svg', {
+    width: size ?? 15, height: size ?? 15, viewBox: '0 0 16 16', fill: 'currentColor',
+  }, h('path', {
+    d: 'm12.854 14.854l2-2a.5.5 0 0 0 0-.707l-2-2a.5.5 0 0 0-.707.707L13.293 12H8.5a.5.5 0 0 1-.5-.5v-6c0-.275.225-.5.5-.5h4.793l-1.146 1.146a.5.5 0 0 0 0 .708a.5.5 0 0 0 .707 0l2-2a.5.5 0 0 0 0-.707l-2-2a.5.5 0 0 0-.707.707L13.293 4H8.5C7.673 4 7 4.673 7 5.5V8H1.5a.5.5 0 0 0 0 1H7v2.5c0 .827.673 1.5 1.5 1.5h4.793l-1.146 1.146a.5.5 0 0 0 0 .708a.5.5 0 0 0 .707 0',
+  }))
+}
+
 export function ChevronIcon({ size, open }: IconProps & { open?: boolean }): JSX.Element {
   return svg([h('path', { key: 'a', d: open ? 'M3 6l5 5 5-5' : 'M6 3l5 5-5 5' })], size)
 }

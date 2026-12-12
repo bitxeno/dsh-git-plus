@@ -37,7 +37,9 @@ import { DeleteTagModal } from './modals/DeleteTag'
 import { FilePreviewModal } from './modals/FilePreview'
 import { TrackRemoteModal } from './modals/TrackRemote'
 import { RenameBranchModal } from './modals/RenameBranch'
-import type { GitAction, StashEntry } from './types'
+import { CreateWorktreeModal } from './modals/CreateWorktreeModal'
+import { RemoveWorktreeModal } from './modals/RemoveWorktreeModal'
+import type { GitAction, StashEntry, GitWorktree } from './types'
 import type { GitKey } from './locales'
 
 interface PanelProps {
@@ -62,11 +64,13 @@ type ModalState =
   | { kind: 'cherry-pick'; ref: string; shortHash: string; subject: string }
   | { kind: 'revert'; ref: string; shortHash: string; subject: string }
   | { kind: 'create-patch'; ref: string; shortHash: string; subject: string }
-  | { kind: 'delete-branch'; name: string; remote: string | null; remoteIsGitHub: boolean }
+  | { kind: 'delete-branch'; name: string; remote: string | null; remoteIsGitHub: boolean; worktree: string | null }
   | { kind: 'delete-tag'; name: string; remotes: readonly string[] }
   | { kind: 'edit-remote'; name: string; url: string }
   | { kind: 'track'; remote: string; localNames: readonly string[] }
   | { kind: 'preview'; path: string }
+  | { kind: 'worktree'; presetRef?: string }
+  | { kind: 'worktree-remove'; worktree: GitWorktree }
   | { kind: 'confirm'; title: string; message: string; action: GitAction; danger?: boolean }
   | null
 
@@ -93,6 +97,8 @@ export function Panel({ ctx, sessionId, t }: PanelProps): JSX.Element {
   // on a phone must start collapsed, so a previous "I had it open" never greets
   // the user with a full-screen drawer.
   const [drawerGroup, setDrawerGroup] = useState<RailGroup | null>(null)
+  // How many work trees the sidebar last saw (0 hides the rail's Worktrees icon).
+  const [worktreeCount, setWorktreeCount] = useState(0)
   const [bodyEl, setBodyEl] = useState<HTMLElement | null>(null)
   const narrow = useNarrow(bodyEl, NARROW_MIN_PX)
   const view = useGitView(sessionId)
@@ -266,9 +272,19 @@ export function Panel({ ctx, sessionId, t }: PanelProps): JSX.Element {
         danger: true,
       }),
       onEditRemote: (remote, url) => setModal({ kind: 'edit-remote', name: remote, url }),
+      onNewWorktree: (presetRef) => setModal({ kind: 'worktree', ...(presetRef !== undefined ? { presetRef } : {}) }),
+      onRemoveWorktree: (worktree) => setModal({ kind: 'worktree-remove', worktree }),
+      onPruneWorktrees: () => void onAction({ kind: 'worktree-prune' }),
+      onRevealWorktree: (path) => void onAction({ kind: 'worktree-reveal', path }),
+      onWorktreesLoaded: setWorktreeCount,
       onDeleteRef: (kind, name, opts) => {
         if (kind === 'branch') {
-          setModal({ kind: 'delete-branch', name, remote: opts?.remote ?? null, remoteIsGitHub: opts?.remoteIsGitHub ?? false })
+          setModal({
+            kind: 'delete-branch', name,
+            remote: opts?.remote ?? null,
+            remoteIsGitHub: opts?.remoteIsGitHub ?? false,
+            worktree: opts?.worktree ?? null,
+          })
           return
         }
         if (kind === 'remote-branch') {
@@ -304,6 +320,7 @@ export function Panel({ ctx, sessionId, t }: PanelProps): JSX.Element {
     return h(SidebarRail, {
       view: active.view === 'local' ? 'local' : 'commits',
       changeCount,
+      worktreeCount,
       openGroup: drawerGroup,
       onSelectView: (v) => setSelection({ view: v, refFilter: active?.refFilter ?? null }),
       onOpenGroup: (g) => setDrawerGroup(g),
@@ -383,7 +400,7 @@ function renderModal(modal: NonNullable<ModalState>, ctx: ModalCtx): JSX.Element
   if (modal.kind === 'cherry-pick') return h(CherryPickModal, { t: ctx.t, refName: modal.ref, shortHash: modal.shortHash, subject: modal.subject, onClose: ctx.onClose, onSubmit: ctx.onAction })
   if (modal.kind === 'revert') return h(RevertModal, { t: ctx.t, remote: ctx.remote, sessionId: ctx.sessionId, refName: modal.ref, shortHash: modal.shortHash, subject: modal.subject, onClose: ctx.onClose, onSubmit: ctx.onAction })
   if (modal.kind === 'create-patch') return h(CreatePatchModal, { t: ctx.t, remote: ctx.remote, sessionId: ctx.sessionId, refName: modal.ref, shortHash: modal.shortHash, subject: modal.subject, onClose: ctx.onClose })
-  if (modal.kind === 'delete-branch') return h(DeleteBranchModal, { t: ctx.t, branchName: modal.name, remote: modal.remote, remoteIsGitHub: modal.remoteIsGitHub, onClose: ctx.onClose, onSubmit: ctx.onAction })
+  if (modal.kind === 'delete-branch') return h(DeleteBranchModal, { t: ctx.t, branchName: modal.name, remote: modal.remote, remoteIsGitHub: modal.remoteIsGitHub, worktree: modal.worktree, onClose: ctx.onClose, onSubmit: ctx.onAction })
   if (modal.kind === 'track') {
     const segs = modal.remote.split('/')
     return h(TrackRemoteModal, {
@@ -395,6 +412,8 @@ function renderModal(modal: NonNullable<ModalState>, ctx: ModalCtx): JSX.Element
   if (modal.kind === 'preview') return h(FilePreviewModal, { remote: ctx.remote, sessionId: ctx.sessionId, path: modal.path, t: ctx.t, onClose: ctx.onClose, onSubmit: ctx.onAction })
   if (modal.kind === 'rename') return h(RenameBranchModal, { t: ctx.t, oldName: modal.oldName, onClose: ctx.onClose, onSubmit: ctx.onAction })
   if (modal.kind === 'edit-remote') return h(EditRemoteModal, { remote: ctx.remote, sessionId: ctx.sessionId, t: ctx.t, remoteName: modal.name, remoteUrl: modal.url, onClose: ctx.onClose, onSubmit: ctx.onAction })
+  if (modal.kind === 'worktree') return h(CreateWorktreeModal, { t: ctx.t, onClose: ctx.onClose, onSubmit: ctx.onAction, ...(modal.presetRef !== undefined ? { presetRef: modal.presetRef } : {}) })
+  if (modal.kind === 'worktree-remove') return h(RemoveWorktreeModal, { t: ctx.t, path: modal.worktree.path, onClose: ctx.onClose, onSubmit: ctx.onAction })
   if (modal.kind === 'confirm') return h(ConfirmModal, { t: ctx.t, title: modal.title, message: modal.message, action: modal.action, danger: modal.danger ?? true, onClose: ctx.onClose, onSubmit: ctx.onAction })
   return h(MergeBranchModal, { t: ctx.t, preset: modal.preset, onClose: ctx.onClose, onSubmit: ctx.onAction })
 }

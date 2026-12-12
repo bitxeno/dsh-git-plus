@@ -15,10 +15,10 @@
 import { createElement as h, useEffect, useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import { queryAs, type GitPanelRemote } from './rpc'
-import type { GitAction, GitBranch, GitSnapshot, StashEntry } from './types'
+import type { GitAction, GitBranch, GitSnapshot, GitWorktree, StashEntry } from './types'
 import type { GitKey } from './locales'
 import type { SubTab } from './jump'
-import { BranchIcon, ChevronIcon, CommitIcon, FetchIcon, FolderIcon, GitHubIcon, MoreIcon, PanelLeftIcon, PullIcon, PushIcon, RefreshIcon, StashIcon, TagIcon } from './icons'
+import { BranchIcon, ChevronIcon, CommitIcon, FetchIcon, FolderIcon, GitHubIcon, MoreIcon, PanelLeftIcon, PullIcon, PushIcon, RefreshIcon, StashIcon, TagIcon, WorktreeIcon } from './icons'
 import { ContextMenu, copyText, menuAnchorAt, type MenuItem } from './ContextMenu'
 import { Tip } from './Tip'
 import { isGitHubRemote } from './avatar'
@@ -39,7 +39,7 @@ interface SidebarProps {
   readonly onAction: (action: GitAction) => Promise<{ ok: boolean; error?: string }>
   readonly onOpenModal: (modal: 'branch' | 'tag' | 'merge' | 'stash' | 'fetch' | 'pull' | 'push' | 'track', preset?: string, localNames?: readonly string[]) => void
   readonly onCheckoutRef: (ref: string, subject: string) => void
-  readonly onDeleteRef: (kind: 'branch' | 'tag' | 'remote-branch', name: string, opts?: { readonly remote?: string | null; readonly remoteIsGitHub?: boolean; readonly remotes?: readonly string[] }) => void
+  readonly onDeleteRef: (kind: 'branch' | 'tag' | 'remote-branch', name: string, opts?: { readonly remote?: string | null; readonly remoteIsGitHub?: boolean; readonly remotes?: readonly string[]; readonly worktree?: string | null }) => void
   readonly onEditRemote: (remote: string, url: string) => void
   readonly onPushBranch: (branch: string, remote: string) => void
   readonly onPushTag: (tag: string, remote: string) => void
@@ -47,6 +47,13 @@ interface SidebarProps {
   readonly onApplyStash: (stash: StashEntry) => void
   readonly onRenameStash: (stash: StashEntry) => void
   readonly onDropStash: (stash: StashEntry) => void
+  readonly onNewWorktree: (presetRef?: string) => void
+  readonly onRemoveWorktree: (wt: GitWorktree) => void
+  readonly onPruneWorktrees: () => void
+  readonly onRevealWorktree: (path: string) => void
+  /** Reports how many work trees exist, so the narrow-mode rail can show its
+   * Worktrees icon only when a linked work tree is present. */
+  readonly onWorktreesLoaded?: (count: number) => void
   readonly t: (key: GitKey, params?: Record<string, string | number>) => string
   /** 'column' = in-flow resizable column (wide); 'drawer' = overlay (narrow). */
   readonly mode?: 'column' | 'drawer'
@@ -67,6 +74,7 @@ interface BranchTree {
   remoteUrls: Record<string, string>
   tags: readonly GitBranch[]
   stashes: readonly StashEntry[]
+  worktrees: readonly GitWorktree[]
 }
 
 const CLOSED_KEY = 'gp.plus.sidebar.closed'
@@ -105,6 +113,8 @@ type RowMenu =
   | { readonly x: number; readonly y: number; readonly kind: 'tag'; readonly name: string }
   | { readonly x: number; readonly y: number; readonly kind: 'stash'; readonly stash: StashEntry }
   | { readonly x: number; readonly y: number; readonly kind: 'stash-create' }
+  | { readonly x: number; readonly y: number; readonly kind: 'worktree'; readonly worktree: GitWorktree }
+  | { readonly x: number; readonly y: number; readonly kind: 'worktree-create' }
 
 export function Sidebar(props: SidebarProps): JSX.Element {
   const { remote, sessionId, snapshot, selection, onAction, t } = props
@@ -118,6 +128,10 @@ export function Sidebar(props: SidebarProps): JSX.Element {
   // stored. (Legacy `folders.closed` defaulted to expanded and is ignored.)
   const [folderOpen, setFolderOpen] = useState<ReadonlySet<string>>(readFolderOpen)
   const [menu, setMenu] = useState<RowMenu | null>(null)
+  // Result of the last in-place row action (checkout, stash apply/pop/drop,
+  // prune, reveal). A row action has no dialog to show an error in, so a
+  // failure must surface here or the click looks like a no-op.
+  const [actionError, setActionError] = useState<string | null>(null)
   // Manual list refresh (branches/tags/stashes re-query; picks up external
   // branch deletes without waiting for the next snapshot poll).
   const [reloadSeq, setReloadSeq] = useState(0)
@@ -151,16 +165,18 @@ export function Sidebar(props: SidebarProps): JSX.Element {
   useEffect(() => {
     let alive = true
     void (async () => {
-      const [bRes, tRes, sRes] = await Promise.all([
+      const [bRes, tRes, sRes, wRes] = await Promise.all([
         remote.query({ sessionId, query: { kind: 'branches' } }),
         remote.query({ sessionId, query: { kind: 'tags' } }),
         remote.query({ sessionId, query: { kind: 'stash-list' } }),
+        remote.query({ sessionId, query: { kind: 'worktree-list' } }),
       ])
       if (!alive) return
       const b = queryAs(bRes, 'branches')
       if (b === null) { setError(true); return }
       const tg = queryAs(tRes, 'tags')
       const st = queryAs(sRes, 'stash-list')
+      const wt = queryAs(wRes, 'worktree-list')
       setError(false)
       setTree({
         current: b.current,
@@ -171,6 +187,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
         remoteUrls: b.remoteUrls ?? {},
         tags: tg?.tags ?? [],
         stashes: st?.stashes ?? [],
+        worktrees: wt?.worktrees ?? [],
       })
     })()
     return () => { alive = false }
@@ -240,15 +257,41 @@ export function Sidebar(props: SidebarProps): JSX.Element {
   const onApplyStash: SidebarProps['onApplyStash'] = (stash) => { close(); props.onApplyStash(stash) }
   const onRenameStash: SidebarProps['onRenameStash'] = (stash) => { close(); props.onRenameStash(stash) }
   const onDropStash: SidebarProps['onDropStash'] = (stash) => { close(); props.onDropStash(stash) }
+  // Worktree handlers: dialogs/actions dismiss the drawer like the others.
+  const onNewWorktree: SidebarProps['onNewWorktree'] = (presetRef) => { close(); props.onNewWorktree(presetRef) }
+  const onRemoveWorktree: SidebarProps['onRemoveWorktree'] = (wt) => { close(); props.onRemoveWorktree(wt) }
+  const onPruneWorktrees: SidebarProps['onPruneWorktrees'] = () => { close(); props.onPruneWorktrees() }
+  const onRevealWorktree: SidebarProps['onRevealWorktree'] = (path) => { close(); props.onRevealWorktree(path) }
   // A direct action (checkout, stash apply/pop/drop) runs in place with no
-  // dialog, so the drawer has to close for those too.
-  const run = async (action: GitAction): Promise<void> => { close(); await onAction(action) }
+  // dialog, so the drawer has to close for those too. Its failure has nowhere
+  // else to go, so it lands in `actionError` (the group area shows it) instead
+  // of being dropped on the floor.
+  const run = async (action: GitAction): Promise<void> => {
+    close()
+    setActionError(null)
+    const res = await onAction(action)
+    if (!res.ok) setActionError(res.error ?? t('error.generic'))
+  }
 
   const pushRemote = (tree?.remotes.includes('origin') ?? false) ? 'origin' : tree?.remotes[0]
 
+  // A branch another work tree has checked out cannot be checked out again —
+  // git refuses it ("already used by worktree at ..."). Block it up front and
+  // name the tree, rather than firing a command that must fail.
+  const checkoutBlockedBy = (name: string): string | null =>
+    local.find((b) => b.name === name)?.checkedOutAt ?? null
+
   const branchRowCbsFor = (name: string): BranchRowCbs => ({
     onSelect,
-    onCheckout: () => void run({ kind: 'branch-checkout', name }),
+    onCheckout: () => {
+      // A branch another work tree has checked out can't be checked out here
+      // (git refuses it). Double-clicking it opens that work tree's directory
+      // instead — the place where the branch is actually live — rather than
+      // reporting an error the user can do nothing about from this row.
+      const at = checkoutBlockedBy(name)
+      if (at !== null) { onRevealWorktree(at); return }
+      void run({ kind: 'branch-checkout', name })
+    },
     onMenu: (x, y) => setMenu({ x, y, kind: 'branch', name, current: name === tree?.current }),
     t,
   })
@@ -308,6 +351,28 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     onMenu: (x, y) => setMenu({ x, y, kind: 'stash', stash: s }),
     moreLabel: t('menu.more'),
   }))
+  // Worktrees: only the *linked* ones (the primary work tree is the checkout
+  // this panel already represents — Branches covers it, so listing it here
+  // would just duplicate the repo). A flat list: paths, not names, so no `/`
+  // folding. Sorted by branch, then path. Empty ⇒ the group is not rendered.
+  const worktrees = useMemo(() => {
+    return [...(tree?.worktrees ?? [])]
+      .filter((w) => !w.isMain)
+      .sort((a, b) => (a.branch ?? a.path).localeCompare(b.branch ?? b.path))
+  }, [tree])
+  // Tell the rail how many linked work trees exist so its Worktrees icon can
+  // appear/disappear with the group; 0 hides the icon.
+  const onWorktreesLoaded = props.onWorktreesLoaded
+  const worktreeCount = worktrees.length
+  useEffect(() => {
+    onWorktreesLoaded?.(worktreeCount)
+  }, [onWorktreesLoaded, worktreeCount])
+  const worktreeRows = worktrees.map((w) => renderWorktreeRow(w, selection, {
+    onSelect,
+    onReveal: () => onRevealWorktree(w.path),
+    onMenu: (x, y) => setMenu({ x, y, kind: 'worktree', worktree: w }),
+    t,
+  }))
   // Remote-tracking refs grouped by remote name (`origin/main` → folder
   // `origin`), same folder component as local branches. Keys are prefixed so
   // they never collide with local folders in the shared collapsed set. Unlike
@@ -347,8 +412,19 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     ? [
       ...(menu.current ? [] : [
         {
-          key: 'co', label: t('side.checkout'),
-          onSelect: () => void run({ kind: 'branch-checkout', name: (menu as { name: string }).name }),
+          // A branch held by another work tree cannot be checked out here, so
+          // the entry becomes "open that work tree" instead of a checkout that
+          // must fail.
+          key: 'co',
+          label: checkoutBlockedBy((menu as { name: string }).name) !== null
+            ? t('side.openWorktree')
+            : t('side.checkout'),
+          onSelect: () => {
+            const n = (menu as { name: string }).name
+            const at = checkoutBlockedBy(n)
+            if (at !== null) { onRevealWorktree(at); return }
+            void run({ kind: 'branch-checkout', name: n })
+          },
         },
         sep('s1'),
       ]),
@@ -369,6 +445,12 @@ export function Sidebar(props: SidebarProps): JSX.Element {
         key: 'nt', label: t('menu.createTagAt'),
         onSelect: () => onOpenModal('tag', (menu as { name: string }).name),
       },
+      // Also the only way to create the first work tree: the Worktrees group
+      // (and its + button) stays hidden until a linked work tree exists.
+      {
+        key: 'wt', label: t('side.worktreeAt', { ref: (menu as { name: string }).name }),
+        onSelect: () => onNewWorktree((menu as { name: string }).name),
+      },
       sep('s3'),
       {
         key: 'rn', label: t('menu.rename'),
@@ -380,7 +462,11 @@ export function Sidebar(props: SidebarProps): JSX.Element {
         onSelect: () => {
           const delName = (menu as { name: string }).name
           const delRemote = deleteRemoteFor(delName)
-          onDeleteRef('branch', delName, delRemote ?? undefined)
+          const wt = checkoutBlockedBy(delName)
+          onDeleteRef('branch', delName, {
+            ...(delRemote ?? {}),
+            ...(wt !== null ? { worktree: wt } : {}),
+          })
         },
       }]),
     ]
@@ -424,6 +510,34 @@ export function Sidebar(props: SidebarProps): JSX.Element {
           onEditRemote(remoteName, tree?.remoteUrls[remoteName] ?? '')
         },
       },
+    ]
+    : menu.kind === 'worktree'
+    ? (() => {
+      const wt = (menu as { worktree: GitWorktree }).worktree
+      const removable = !wt.isMain && !wt.isCurrent
+      const items: MenuItem[] = [
+        { key: 'cp', label: t('side.copyWorktreePath'), onSelect: () => void copyText(wt.path) },
+        { key: 'rv', label: t('side.revealWorktree'), onSelect: () => onRevealWorktree(wt.path) },
+      ]
+      if (wt.branch !== null) {
+        items.push(
+          sep('s1'),
+          { key: 'nw', label: t('side.worktreeAt', { ref: wt.branch }), onSelect: () => onNewWorktree(wt.branch ?? undefined) },
+        )
+      }
+      if (removable) {
+        items.push(
+          sep('s2'),
+          { key: 'rm', label: t('side.removeWorktree'), danger: true, onSelect: () => onRemoveWorktree(wt) },
+        )
+      }
+      return items
+    })()
+    : menu.kind === 'worktree-create'
+    ? [
+      { key: 'nw', label: t('side.newWorktree'), onSelect: () => onNewWorktree() },
+      sep('s1'),
+      { key: 'pr', label: t('side.pruneWorktrees'), onSelect: () => onPruneWorktrees() },
     ]
     : [
       { key: 'co', label: t('menu.checkoutTag'), onSelect: () => onCheckoutRef(menu.name, '') },
@@ -492,11 +606,32 @@ export function Sidebar(props: SidebarProps): JSX.Element {
       }),
     ]),
     error ? h('div', { key: 'err', className: 'gp-side__error' }, t('overview.branchesError')) : null,
+    // Dismissible, so a blocked checkout does not leave a permanent banner.
+    actionError !== null ? h('div', {
+      key: 'aerr', className: 'gp-side__error gp-side__error--action', role: 'alert',
+      title: actionError, onClick: () => setActionError(null),
+    }, [h('span', { key: 't', className: 'gp-side__error-text' }, actionError), h('span', { key: 'x', className: 'gp-side__error-x' }, '×')]) : null,
     // Groups live in their own scroll body so the drawer can keep the header,
     // view nav and sync toolbar pinned while the (potentially long) list
     // scrolls. Column mode leaves it a plain flex column: the outer
     // `.gp-plus__side` is already the scroll container there.
     h('div', { key: 'body', className: 'gp-side__body', ref: bodyRef }, [
+      // Worktrees lead the groups, and only appear once a linked work tree
+      // exists — a plain single-checkout repo (just the main work tree) shows
+      // no group at all, keeping the common case uncluttered.
+      worktreeCount > 0 ? h(Group, {
+        key: 'worktrees', title: t('side.worktrees'), count: worktreeCount, open: !closed.has('worktrees'),
+        onToggle: () => toggleClosed('worktrees'),
+        headRef: (el) => registerHead('worktrees', el),
+        // Right-click still offers New / Prune; the head itself only carries
+        // refresh so the row stays as quiet as the other groups.
+        onMenu: (x, y) => setMenu({ x, y, kind: 'worktree-create' }),
+        actions: h(Tip, {
+          label: t('side.refresh'),
+          children: h('button', { type: 'button', 'aria-label': t('side.refresh'), onClick: () => setReloadSeq((n) => n + 1) }, h(RefreshIcon, { size: 15 })),
+        }),
+        children: worktreeRows,
+      }) : null,
       h(Group, {
         key: 'branches', title: t('side.branches'), count: local.length, open: !closed.has('branches'),
         onToggle: () => toggleClosed('branches'),
@@ -570,10 +705,14 @@ function renderBranchRow(
   // branch. The icon dims and the tooltip explains why; `undefined` (unknown)
   // renders normally so a remote-less repo never looks uniformly greyed.
   const localOnly = b.onRemote === false
+  // Branch is live in a different work tree: `git checkout` would refuse it, so
+  // the row says so up front (the double-click is blocked with the same text).
+  const blockedAt = b.checkedOutAt ?? null
   const displayName = opts?.displayName ?? b.name
   const depth = opts?.depth ?? 0
   const isDefault = opts?.isDefault === true
-  const title = `${b.name}${b.shortHash ? ` (${b.shortHash})` : ''}${isDefault ? ` — ${cb.t('side.default')}` : ''}${localOnly ? ` — ${cb.t('side.localOnly')}` : ''}`
+  const blockedNote = blockedAt !== null ? cb.t('side.checkoutBlockedByWorktree', { path: blockedAt }) : ''
+  const title = `${b.name}${b.shortHash ? ` (${b.shortHash})` : ''}${isDefault ? ` — ${cb.t('side.default')}` : ''}${localOnly ? ` — ${cb.t('side.localOnly')}` : ''}${blockedNote !== '' ? ` — ${blockedNote}` : ''}`
   return h('div', {
     key: `b-${b.name}`, className: cls, title,
     ...(depth > 0 ? { style: { paddingLeft: 22 + depth * 14 } } : {}),
@@ -585,12 +724,67 @@ function renderBranchRow(
       key: 'i',
       className: `gp-row-icon${localOnly ? ' gp-row-icon--local-only' : ''}`,
       title: localOnly ? cb.t('side.localOnly') : undefined,
-    }, h(BranchIcon, { size: 13 })),
+      // A branch held by another work tree carries the worktree glyph instead
+      // of the branch one, so the row matches its entry in the Worktrees group.
+    }, h(blockedAt !== null ? WorktreeIcon : BranchIcon, { size: 13 })),
     h('span', { key: 'n', className: 'gp-tree-name' }, displayName),
     isDefault ? h('span', { key: 'd', className: 'gp-branch-row__default' }, cb.t('side.default')) : null,
     (b.ahead || b.behind) ? h('span', { key: 't', className: 'gp-branch-row__track' }, `${b.ahead ? `↑${b.ahead}` : ''}${b.behind ? `↓${b.behind}` : ''}`) : null,
     moreButton(cb.t('menu.more'), cb.onMenu),
   ])
+}
+
+function renderWorktreeRow(
+  w: GitWorktree,
+  selection: SidebarSelection,
+  cb: {
+    readonly onSelect: SidebarProps['onSelect']
+    readonly onReveal: () => void
+    readonly onMenu: (x: number, y: number) => void
+    readonly t: SidebarProps['t']
+  },
+): JSX.Element {
+  // Clicking a worktree filters All Commits to its branch (mirrors a branch
+  // row); a detached/bare worktree has no branch, so the row is select-inert.
+  const active = w.branch !== null && selection.view === 'commits' && selection.refFilter === w.branch
+  const cls = `gp-branch-row${active ? ' gp-branch-row--active' : ''}`
+  const name = basenameOf(w.path)
+  // The checked-out branch is the row's trailing label, prefixed with the
+  // branch glyph so it can never be misread as the work tree's own name (the
+  // row reads: <icon> <dir> <badges> <branch-glyph> <branch>). A detached or
+  // bare tree has no branch, so it shows its short HEAD instead.
+  const branchLabel = w.branch ?? (w.head !== null ? `@${w.head.slice(0, 7)}` : '')
+  // Only linked work trees reach this row: the primary one is filtered out
+  // upstream, and the session's own checkout *is* the primary — so neither a
+  // "primary" nor a "current" badge can ever apply here.
+  const badges: JSX.Element[] = []
+  if (w.detached) badges.push(h('span', { key: 'd', className: 'gp-wt-badge' }, cb.t('side.worktreeDetached')))
+  if (w.locked) badges.push(h('span', { key: 'l', className: 'gp-wt-badge' }, cb.t('side.worktreeLocked')))
+  if (w.prunable) badges.push(h('span', { key: 'p', className: 'gp-wt-badge gp-wt-badge--stale' }, cb.t('side.worktreePrunable')))
+  return h('div', {
+    key: `wt-${w.path}`, className: cls, title: `${w.path}${w.branch !== null ? ` (${w.branch})` : ''}`,
+    onClick: () => { if (w.branch !== null) cb.onSelect({ view: 'commits', refFilter: active ? null : w.branch }) },
+    onDoubleClick: () => cb.onReveal(),
+    onContextMenu: (e: { preventDefault: () => void; stopPropagation: () => void; clientX: number; clientY: number }) => { e.preventDefault(); e.stopPropagation(); cb.onMenu(e.clientX, e.clientY) },
+  }, [
+    h('span', { key: 'i', className: 'gp-row-icon' }, h(WorktreeIcon, { size: 13 })),
+    h('span', { key: 'n', className: 'gp-tree-name' }, name),
+    ...badges,
+    branchLabel !== ''
+      ? h('span', { key: 't', className: 'gp-wt-branch', title: branchLabel }, [
+        h('span', { key: 'bi', className: 'gp-wt-branch__icon' }, h(BranchIcon, { size: 10 })),
+        branchLabel,
+      ])
+      : null,
+    moreButton(cb.t('menu.more'), cb.onMenu),
+  ])
+}
+
+/** Last path segment, tolerant of both `/` and `\\` separators. */
+function basenameOf(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, '')
+  const idx = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
+  return idx >= 0 ? trimmed.slice(idx + 1) : trimmed
 }
 
 function renderBranchNodes(
@@ -746,7 +940,7 @@ function Group(props: {
   readonly onMenu?: (x: number, y: number) => void
   /** Drawer mode: collects the head element for scroll-to-group. */
   readonly headRef?: (el: HTMLDivElement | null) => void
-  readonly actions: JSX.Element | null
+  readonly actions: JSX.Element | readonly (JSX.Element | null)[] | null
   readonly children: readonly (JSX.Element | null)[]
 }): JSX.Element {
   return h('div', { className: 'gp-branch-group' }, [

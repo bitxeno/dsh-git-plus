@@ -26,12 +26,12 @@ const Remote = PlatformTooltip as unknown as RemoteTooltip
 export function Tip({ label, side = 'bottom', children }: TipProps): JSX.Element {
   // No extra wrapper in either path: the official bubble clones the anchor,
   // and the fallback stamps a native title onto it.
-  if (typeof Remote !== 'function' || label === '') return cloneElement(children, { title: label || undefined })
+  if (typeof Remote !== 'function' || label === '') return cloneElement(children as ReactElement<{ title?: string }>, { title: label || undefined })
   return h(Remote, { label, side, portal: true, children })
 }
 
 /** Clone an anchor element with a native title (fallback path helper). */
 export function withTitle(el: ReactElement, title: string | undefined): ReactElement {
   if (title === undefined || title === '') return el
-  return cloneElement(el, { title })
+  return cloneElement(el as ReactElement<{ title?: string }>, { title })
 }

@@ -6,7 +6,7 @@ import { dirname, join, sep } from 'node:path'
 import type { SnapshotDeps, GitPanelConfig } from './core.ts'
 import { mapWorkspaceFailure, resolveWorkspace, runCommand, snapshotForSession } from './core.ts'
 import { detectOperation } from './queries.ts'
-import { isSafeBranchName, isSafeIgnorePattern, isSafePath, isSafeRemoteName, isSafeRemoteUrl, isSafeRev } from './validate.ts'
+import { isSafeBranchName, isSafeIgnorePattern, isSafePath, isSafeRemoteName, isSafeRemoteUrl, isSafeRev, isSafeWorktreePath } from './validate.ts'
 import type { GitAction, GitActionRequest, GitActionResult, GitErrorCode, GitOperationKind } from './types.ts'
 
 export { isSafePath }
@@ -134,9 +134,19 @@ export function planAction(action: GitAction, unborn: boolean, platform: NodeJS.
     case 'delete-branch': {
       const bad = safeBranch(action.name)
       if (bad) return bad
-      // Local first: an unmerged `-d` aborts before anything remote is
-      // touched. The push step runs under the network timeout (isNetworkCommand).
-      const argv: string[][] = [['git', 'branch', action.force === true ? '-D' : '-d', '--end-of-options', action.name]]
+      // Order matters: a branch checked out in a work tree cannot be deleted
+      // ("cannot delete branch ... checked out at"), so that work tree goes
+      // first. Removing it is a filesystem delete, so it needs --force whenever
+      // the tree may be dirty — which is exactly when the branch itself needs
+      // -D. Local first either way: an unmerged `-d` aborts before anything
+      // remote is touched. The push step runs under the network timeout
+      // (isNetworkCommand).
+      const argv: string[][] = []
+      if (action.worktree !== undefined && action.worktree !== '') {
+        if (!isSafeWorktreePath(action.worktree)) return { error: 'invalid-path', message: `bad worktree path: ${action.worktree}` }
+        argv.push(['git', 'worktree', 'remove', ...(action.force === true ? ['--force'] : []), action.worktree])
+      }
+      argv.push(['git', 'branch', action.force === true ? '-D' : '-d', '--end-of-options', action.name])
       if (action.remote !== undefined && action.remote !== '') {
         if (!isSafeRev(action.remote)) return { error: 'invalid-name', message: `unsafe remote: ${action.remote}` }
         argv.push(['git', 'push', '--delete', '--end-of-options', action.remote, action.name])
@@ -274,9 +284,40 @@ export function planAction(action: GitAction, unborn: boolean, platform: NodeJS.
     case 'reveal':
       if (!isSafePath(action.path)) return { error: 'invalid-path', message: `unsafe path: ${action.path}` }
       return planReveal(action.path, platform)
+    // A work tree lives outside the repo, so its path is absolute — the
+    // repo-relative `reveal` rule above would reject it. Validate with the
+    // work-tree rule instead; `open -R <abs>` resolves regardless of cwd.
+    case 'worktree-reveal':
+      if (!isSafeWorktreePath(action.path)) return { error: 'invalid-path', message: `unsafe worktree path: ${action.path}` }
+      return planRevealAbsolute(action.path, platform)
     case 'rebase':
-    case 'worktree-add':
       return { error: 'not-implemented', message: `${action.kind} is planned for V2` }
+    case 'worktree-add': {
+      if (!isSafeWorktreePath(action.path)) return { error: 'invalid-path', message: `bad worktree path: ${action.path}` }
+      const args = ['git', 'worktree', 'add']
+      if (action.force === true) args.push('--force')
+      if (action.detach === true) args.push('--detach')
+      if (action.newBranch !== undefined && action.newBranch !== '') {
+        const bad = safeBranch(action.newBranch)
+        if (bad) return bad
+        args.push('-b', action.newBranch)
+      }
+      args.push(action.path)
+      if (action.branch !== undefined && action.branch !== '') {
+        if (!isSafeRev(action.branch)) return { error: 'invalid-name', message: `bad start point: ${action.branch}` }
+        args.push(action.branch)
+      }
+      return { argv: [args] }
+    }
+    case 'worktree-remove': {
+      if (!isSafeWorktreePath(action.path)) return { error: 'invalid-path', message: `bad worktree path: ${action.path}` }
+      const args = ['git', 'worktree', 'remove']
+      if (action.force === true) args.push('--force')
+      args.push(action.path)
+      return { argv: [args] }
+    }
+    case 'worktree-prune':
+      return { argv: [['git', 'worktree', 'prune']] }
     default:
       // Unknown to this host (e.g. a newer client than the running host):
       // answer with a typed error instead of falling off the switch, which
@@ -301,6 +342,27 @@ function planReveal(path: string, platform: NodeJS.Platform): PlanResult {
     return { argv: [['explorer', `/select,${path}`]] }
   }
   return { error: 'not-implemented', message: `reveal unsupported on ${platform}` }
+}
+
+/**
+ * Reveal an absolute path (a work tree) in the file manager. Unlike
+ * `planReveal`, the target is always absolute, so `./`-pinning is meaningless
+ * (an absolute path never parses as an option); the rest matches.
+ */
+/**
+ * Open a work-tree directory (absolute) in the file manager.
+ *
+ * Deliberately not `open -R` (which only *reveals* the folder inside its
+ * parent): a work tree is a whole checkout, so double-clicking one should land
+ * the user inside it. An absolute path can never parse as an option, so no
+ * `./`-pinning is needed.
+ */
+function planRevealAbsolute(path: string, platform: NodeJS.Platform): PlanResult {
+  if (platform === 'darwin') return { argv: [['open', path]] }
+  if (platform === 'win32') return { argv: [['explorer', path]] }
+  // Linux file managers open a directory when handed the path directly.
+  if (platform === 'linux') return { argv: [['xdg-open', path]] }
+  return { error: 'not-implemented', message: `open directory unsupported on ${platform}` }
 }
 
 /**
@@ -416,8 +478,10 @@ export async function runAction(
         return { ok: false, error: { code: 'git-error', message: `tag created locally, but push failed: ${stderr.trim() || `git exited ${outcome.run.exitCode}`}` } }
       }
       // delete-branch + remote: the local branch is already gone, so name the
-      // partial state instead of a bare push failure.
-      if (action.kind === 'delete-branch' && action.remote !== undefined && action.remote !== '' && step > 0) {
+      // partial state instead of a bare push failure. Test the failing command
+      // itself (not `step > 0`) because delete-branch may also carry a
+      // preceding `worktree remove` step.
+      if (action.kind === 'delete-branch' && argv[1] === 'push') {
         return { ok: false, error: { code: 'git-error', message: `branch deleted locally, but remote delete failed: ${stderr.trim() || `git exited ${outcome.run.exitCode}`}` } }
       }
       // delete-tag + remote: preserve the local tag when a remote delete fails.

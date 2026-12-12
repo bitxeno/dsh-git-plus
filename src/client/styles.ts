@@ -91,6 +91,12 @@ const CSS = `
 .gp-branch-row__track{margin-left:auto;font-size:10px;color:var(--dsw-alias-label-tertiary)}
 /* Default-branch badge pinned to the first row. */
 .gp-branch-row__default{flex:none;font-size:10px;line-height:16px;padding:0 6px;border-radius:8px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 12%,transparent);color:var(--dsw-alias-state-business-primary)}
+/* Branch checked out in another work tree: a muted hint, not an error. */
+/* Worktree status badges (detached / locked / stale). */
+.gp-wt-badge{flex:none;font-size:10px;line-height:16px;padding:0 6px;border-radius:8px;background:color-mix(in srgb,var(--dsw-alias-label-tertiary) 14%,transparent);color:var(--dsw-alias-label-tertiary)}
+.gp-wt-badge--stale{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,var(--dsw-alias-state-business-primary)) 14%,transparent);color:var(--dsw-alias-state-warn-primary,var(--dsw-alias-state-business-primary))}
+.gp-wt-branch{display:inline-flex;align-items:center;gap:3px;margin-left:auto;font-size:10px;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gp-wt-branch__icon{display:inline-flex;flex:none;opacity:.75}
 /* Collapsible branch folder row (a/b prefix of slash-separated names). */
 .gp-branch-folder{display:flex;align-items:center;gap:6px;min-height:30px;padding:5px 10px 5px 22px;cursor:pointer;border-radius:var(--dsw-radius-md);font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:none}
 .gp-branch-folder:hover{background:var(--dsw-alias-interactive-bg-hover)}
@@ -527,6 +533,10 @@ const CSS = `
 .gp-side__ahead{font-size:10px;color:var(--dsw-alias-state-success-primary)}
 .gp-side__behind{font-size:10px;color:var(--dsw-alias-state-warn-primary)}
 .gp-side__error{color:var(--dsw-alias-state-error-primary);font-size:12px}
+/* Dismissible in-place action failure (e.g. a checkout blocked by a worktree). */
+.gp-side__error--action{display:flex;align-items:flex-start;gap:8px;padding:6px 10px;border-radius:var(--dsw-radius-sm);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);cursor:pointer}
+.gp-side__error-text{flex:1 1 auto;line-height:16px;word-break:break-word}
+.gp-side__error-x{flex:none;opacity:.7;line-height:16px}
 .gp-conflict{margin:8px;padding:10px 12px;border:1px solid var(--dsw-alias-state-error-primary);border-radius:10px;background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 8%,transparent)}
 .gp-conflict__head{font-weight:700;color:var(--dsw-alias-state-error-primary)}
 .gp-conflict__desc{font-size:12px;color:var(--dsw-alias-label-secondary);margin:4px 0}
@@ -588,6 +598,8 @@ const CSS = `
 .gp-delbranch{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--dsw-alias-label-primary)}
 .gp-delbranch__icon{display:inline-flex;flex:none;color:var(--dsw-alias-label-tertiary)}
 .gp-delbranch__name{font-family:var(--dsw-font-mono,ui-monospace,monospace);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Path of the work tree that is removed alongside the branch. */
+.gp-delbranch__hint{font-size:11px;line-height:15px;color:var(--dsw-alias-label-tertiary);word-break:break-all}
 /* Delete-tag mirrors the compact delete-branch dialog. */
 .gp-delbranch__label{flex:none;color:var(--dsw-alias-label-secondary)}
 .gp-delete-tag__remote{margin:0}

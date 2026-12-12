@@ -70,3 +70,16 @@ export function isSafeIgnorePattern(pattern: string): boolean {
   const segs = trimmed.split('/')
   return !segs.some((s) => s === '..')
 }
+
+/**
+ * A work-tree path for `git worktree add/remove`: must be absolute (a work tree
+ * lives outside the current one), no control characters/newlines, no leading
+ * `-` (would be read as a git option), and no `..` segment.
+ */
+export function isSafeWorktreePath(path: string): boolean {
+  if (path === '' || path.length > 4096) return false
+  if (!isAbsolute(path)) return false
+  if (path.startsWith('-')) return false
+  if (/[\x00-\x1f\x7f]/.test(path)) return false
+  return !path.split(/[\\/]/).some((s) => s === '..')
+}

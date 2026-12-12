@@ -99,7 +99,7 @@ export function useHistory(
   loading: boolean
   listError: boolean
   hasMore: boolean
-  listRef: React.RefObject<HTMLDivElement>
+  listRef: React.RefObject<HTMLDivElement | null>
   loadMore: () => void
 } {
   const [commits, setCommits] = useState<readonly GraphCommit[]>([])

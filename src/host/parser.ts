@@ -2,7 +2,7 @@
  * git output parsers: porcelain status, log, branch, numstat, name-status.
  * Pure functions over raw stdout, no I/O.
  */
-import type { GitBranch, GitChange, GitChangeStatus, GitFileStat, GraphCommit, GitRef, StashEntry, AuthorInfo } from './types.ts'
+import type { GitBranch, GitChange, GitChangeStatus, GitFileStat, GitWorktree, GraphCommit, GitRef, StashEntry, AuthorInfo } from './types.ts'
 
 /** Map a porcelain single-column status char to our status vocabulary. */
 function statusOf(code: string): GitChangeStatus {
@@ -232,6 +232,72 @@ export function parseTags(stdout: string): GitBranch[] {
     if (name) out.push({ name, shortHash: shortHash === '' ? null : shortHash })
   }
   return out
+}
+
+/**
+ * Parse `git worktree list --porcelain`: records are blank-line separated and
+ * each line is `key value` (or a bare flag key such as `bare` / `detached` /
+ * `locked` / `prunable`). `isMain`/`isCurrent` are not in the output — the host
+ * fills them from context — so this returns the raw fields only.
+ */
+export function parseWorktrees(stdout: string): Omit<GitWorktree, 'isMain' | 'isCurrent'>[] {
+  const out: Omit<GitWorktree, 'isMain' | 'isCurrent'>[] = []
+  // Split on one-or-more blank lines; trim leading/trailing whitespace per block.
+  for (const block of stdout.split(/\n[ \t]*\n/)) {
+    if (block.trim() === '') continue
+    const rec = {
+      path: '',
+      head: null as string | null,
+      branch: null as string | null,
+      bare: false,
+      detached: false,
+      locked: false,
+      prunable: false,
+    }
+    for (const line of block.split('\n')) {
+      if (line === '') continue
+      const sp = line.indexOf(' ')
+      const key = sp < 0 ? line : line.slice(0, sp)
+      const val = sp < 0 ? '' : line.slice(sp + 1)
+      if (key === 'worktree') rec.path = val
+      else if (key === 'HEAD') rec.head = val === '' ? null : val
+      else if (key === 'branch') rec.branch = stripRefNamespace(val, 'heads')
+      else if (key === 'bare') rec.bare = true
+      else if (key === 'detached') rec.detached = true
+      else if (key === 'locked') rec.locked = true
+      else if (key === 'prunable') rec.prunable = true
+    }
+    if (rec.path !== '') out.push(rec)
+  }
+  return out
+}
+
+/**
+ * Mark local branches that another work tree currently has checked out.
+ *
+ * `git checkout <branch>` fails when that branch is live in a different work
+ * tree ("already used by worktree at ..."), so the sidebar needs to know which
+ * branches those are *before* offering a checkout. `worktrees` is the parsed
+ * `git worktree list`; `root` is the session's own work-tree root, whose branch
+ * is excluded (checking that one out again is a no-op, not a conflict).
+ */
+export function markWorktreeCheckouts(
+  local: readonly GitBranch[],
+  worktrees: readonly Pick<GitWorktree, 'path' | 'branch' | 'isCurrent'>[],
+  root: string,
+): GitBranch[] {
+  // branch → path of the other work tree holding it.
+  const held = new Map<string, string>()
+  for (const w of worktrees) {
+    if (w.branch === null) continue
+    if (w.isCurrent || w.path === root) continue
+    held.set(w.branch, w.path)
+  }
+  if (held.size === 0) return local.map((branch) => ({ ...branch }))
+  return local.map((branch) => {
+    const at = held.get(branch.name)
+    return at === undefined ? { ...branch } : { ...branch, checkedOutAt: at }
+  })
 }
 
 /** Parse `git log --format=%an%x00%ae` author lines: first-seen email wins. */

@@ -54,7 +54,7 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
   export const IconUsersOutlineRegular: (props: PlatformIconProps) => JSX.Element
 
   /** Selectable menu row. */
-  export interface PlatformMenuItem {
+  export interface MenuItem {
     id: string
     label: ReactNode
     disabled?: boolean
@@ -62,22 +62,22 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
     danger?: boolean
   }
   /** Hairline between item groups (not selectable). */
-  export interface PlatformMenuSeparator {
+  export interface MenuSeparator {
     type: 'separator'
     id: string
   }
   /** Non-interactive heading row above a group of items. */
-  export interface PlatformMenuLabel {
+  export interface MenuLabel {
     type: 'label'
     id: string
     text: string
   }
-  export type PlatformMenuEntry = PlatformMenuItem | PlatformMenuSeparator | PlatformMenuLabel
+  export type MenuEntry = MenuItem | MenuSeparator | MenuLabel
   /** Anchored dropdown menu (owner-controlled open state). */
   export function Menu(props: {
     open: boolean
     anchor: ReactNode
-    items?: readonly PlatformMenuEntry[]
+    items?: readonly MenuEntry[]
     selectedId?: string | undefined
     onSelect?: (id: string) => void
     onClose: () => void

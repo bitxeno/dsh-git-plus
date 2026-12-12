@@ -5,7 +5,7 @@
  */
 import { createElement as h, useState } from 'react'
 import type { JSX } from 'react'
-import { IconChevronDownOutlineRegular, Menu, type PlatformMenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconChevronDownOutlineRegular, Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 
 export interface DropOption {
   readonly value: string
@@ -25,7 +25,7 @@ export function DropSelect(props: {
   const [open, setOpen] = useState(false)
   const disabled = props.disabled === true
   const current = props.options.find((o) => o.value === props.value)
-  const items: readonly PlatformMenuEntry[] = props.options.map((o) => ({
+  const items: readonly MenuEntry[] = props.options.map((o) => ({
     id: o.value, label: o.label,
     ...(o.disabled === true ? { disabled: true } : {}),
     ...(o.icon !== undefined ? { icon: o.icon } : {}),
