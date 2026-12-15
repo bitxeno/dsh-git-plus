@@ -3,6 +3,7 @@ import type { JSX } from 'react'
 import type { GitAction } from '../types'
 import type { GitKey } from '../locales'
 import { Field, ModalFooter, ModalShell } from './shell'
+import { usePersistedCheckbox } from '../prefs'
 
 export function CreateTagModal(props: {
   readonly t: (key: GitKey) => string
@@ -12,7 +13,7 @@ export function CreateTagModal(props: {
 }): JSX.Element {
   const [name, setName] = useState('')
   const [message, setMessage] = useState('')
-  const [push, setPush] = useState(false)
+  const [push, setPush] = usePersistedCheckbox('createTagPush', false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // The target ref is not editable: the preset from the entry point (commit

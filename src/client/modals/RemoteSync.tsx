@@ -11,6 +11,7 @@ import type { GitKey } from '../locales'
 import { BranchIcon } from '../icons'
 import { DropSelect } from '../DropSelect'
 import { Field, ModalFooter, ModalShell } from './shell'
+import { usePersistedCheckbox } from '../prefs'
 
 interface BranchData {
   readonly current: string | null
@@ -97,11 +98,15 @@ function RemoteSelect(props: {
   })
 }
 
+// Checkboxes persist via usePersistedCheckbox (see prefs.ts); force push is
+// deliberately excluded there — restoring a checked `--force` on open would
+// make an accidental click destructive, so it always starts unchecked.
+
 // ── fetch ────────────────────────────────────────────────────────────────
 
 export function FetchModal(props: SyncModalProps): JSX.Element {
   const data = useBranchData(props.remote, props.sessionId)
-  const [all, setAll] = useState(true)
+  const [all, setAll] = usePersistedCheckbox('fetchAll', true)
   const [remoteName, setRemoteName] = useState('')
   const { busy, error, submit } = useSubmit(props)
   const remotes = data?.remotes ?? []
@@ -134,8 +139,8 @@ export function PullModal(props: SyncModalProps): JSX.Element {
   // '' = no explicit pick: fall through to the auto default (upstream, else
   // the same-name remote branch, else nothing — the footer stays disabled).
   const [pickedBranch, setPickedBranch] = useState('')
-  const [rebase, setRebase] = useState(false)
-  const [autostash, setAutostash] = useState(true)
+  const [rebase, setRebase] = usePersistedCheckbox('pullRebase', false)
+  const [autostash, setAutostash] = usePersistedCheckbox('pullAutostash', true)
   const { busy, error, submit } = useSubmit(props)
   const remotes = data?.remotes ?? []
   const selectedRemote = remoteName !== '' ? remoteName : defaultRemote(remotes)
@@ -205,8 +210,8 @@ export function PushModal(props: SyncModalProps & { readonly initialBranch?: str
   const [pickedBranch, setPickedBranch] = useState(props.initialBranch ?? '')
   // `remote/branch` target; '' = the default remote with the same name.
   const [pickedTo, setPickedTo] = useState(props.initialTo ?? '')
-  const [setUpstream, setSetUpstream] = useState(true)
-  const [tags, setTags] = useState(false)
+  const [setUpstream, setSetUpstream] = usePersistedCheckbox('pushSetUpstream', true)
+  const [tags, setTags] = usePersistedCheckbox('pushTags', false)
   const [force, setForce] = useState(false)
   const { busy, error, submit } = useSubmit(props)
   const remotes = data?.remotes ?? []
