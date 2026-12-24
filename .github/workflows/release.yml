@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   release:
@@ -28,9 +29,10 @@ jobs:
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
 
-      # Pin a recent npm explicitly so registry publishing behavior does not
-      # drift with the runner image's bundled version.
-      - name: Upgrade npm
+      # Trusted Publishing needs npm >= 11.5.1; Node 24 bundles a recent
+      # npm, but pin explicitly so a future Node image cannot regress below
+      # the OIDC-capable floor.
+      - name: Upgrade npm for Trusted Publishing
         run: npm install -g npm@^11.5.1
 
       - name: Resolve the version to release
@@ -100,27 +102,26 @@ jobs:
             gh release create "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --generate-notes
           fi
 
-      # Publish with the repository's NPM_TOKEN secret. Trusted Publishing via
-      # OIDC is not configured on npmjs.com for this package yet, so npm would
-      # reject the OIDC exchange with a 404 on PUT.
+      # npm Trusted Publishing (OIDC): the short-lived GitHub OIDC token
+      # (id-token: write above) is exchanged for a publish credential at
+      # publish time — no long-lived NPM_TOKEN secret is stored or used.
+      # The trusted relationship must be pre-configured on npmjs.com:
+      # Package Settings -> Trusted Publisher -> GitHub Actions,
+      # org/user `bitxeno`, repo `dsh-git-plus`, workflow `release.yml`
+      # (filename only, no path), no environment, with publish allowed.
+      # Until that relationship exists npm rejects the exchange with a 404.
       #
       # A manual workflow_dispatch also runs this step when the tag already
       # exists, so a release whose GitHub tag/release succeeded but npm failed
       # can be completed without deleting or moving the tag. The npm version
       # check keeps replays idempotent.
-      - name: Publish to npm
+      - name: Publish to npm (Trusted Publishing)
         if: steps.tag.outputs.new == 'true' || github.event_name == 'workflow_dispatch'
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           VERSION="${{ steps.version.outputs.version }}"
           if npm view "dsh-git-plus@$VERSION" version >/dev/null 2>&1; then
             echo "dsh-git-plus@$VERSION is already published; nothing to do"
             exit 0
-          fi
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "::error::NPM_TOKEN secret is not set — cannot publish to npm"
-            exit 1
           fi
           if [[ "$VERSION" == *-* ]]; then
             npm publish --tag next
