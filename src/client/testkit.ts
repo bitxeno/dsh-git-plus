@@ -17,6 +17,8 @@ export { escapeIgnorePattern, extensionPattern, ignorePatternsForFile, ignorePat
 export { layoutGraph, graphWidth } from './git-graph.ts'
 export { authorAvatarUrl, githubUsernameFromNoreply, gravatarUrlFor, isGitHubRemote, md5Hex, parseGitHubRepo, avatarHueFor } from './avatar.ts'
 export { buildFullGraph, buildPathD, computeCurrentBranchSet, computeRefAncestorSet, resolveGraphColor } from './graph-plus.ts'
+export { commitTextIndent, compactRefs, COMPACT_BADGE_MAX, COMPACT_GRAPH_RATIO, COMPACT_MIN_W, COMPACT_ROW_H, fitCompactGraph, graphMaxUnits, orderCommitRefs, ROW_PADDING_X } from './commit-row-layout.ts'
+export { HOVER_CARD_GAP_X, HOVER_CARD_GAP_Y, HOVER_CARD_MARGIN, HOVER_CARD_MAX_HEIGHT_RATIO, HOVER_CARD_MAX_WIDTH, HOVER_CARD_MIN_BELOW, isHoverPointer, placeHoverCard } from './hover-card.ts'
 export { gitPanelRemoteOf, queryAs, hasSession } from './rpc.ts'
 export { quickFingerprint } from './controller.ts'
 export { splitHighlightSpans } from './code-spans.ts'

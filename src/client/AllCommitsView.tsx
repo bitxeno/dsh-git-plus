@@ -9,7 +9,7 @@ import { createPortal } from 'react-dom'
 import type { JSX } from 'react'
 import type { GitPanelRemote } from './rpc'
 import { queryAs } from './rpc'
-import type { GraphCommit } from './types'
+import type { GitRef, GraphCommit } from './types'
 import type { GitKey } from './locales'
 import { ChevronIcon, CloseIcon, FileIcon, RefreshIcon } from './icons'
 import {
@@ -31,7 +31,12 @@ import { IconUsersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useGitHubAvatarMap } from './github-avatars'
 import { useBranchTree, useCommitDetail, useHistory, type HistoryFilter } from './overview-hooks'
 import { segButtons } from './seg'
-import { useNarrow } from './narrow'
+import { useElementWidth, useNarrow } from './narrow'
+import {
+  commitTextIndent, compactRefs, COMPACT_MIN_W, COMPACT_ROW_H, fitCompactGraph,
+  graphMaxUnits, orderCommitRefs,
+} from './commit-row-layout'
+import { isHoverPointer, placeHoverCard } from './hover-card'
 import type { DiffViewMode } from './types'
 
 interface OverviewProps {
@@ -96,6 +101,12 @@ export function OverviewTab({ remote, sessionId, refreshKey, defaultDiffView, t,
   const ghAvatars = useGitHubAvatarMap(ghRepo, remote, sessionId)
   const [searchEl, setSearchEl] = useState<HTMLElement | null>(null)
   const searchNarrow = useNarrow(searchEl, SEARCH_HINT_MIN_W)
+  // The list's own width decides the row layout, not the viewport: a phone
+  // in a split view and a desktop panel squeezed by its sidebar both qualify.
+  const [rootEl, setRootEl] = useState<HTMLElement | null>(null)
+  const rootWidth = useElementWidth(rootEl)
+  const compact = rootWidth > 0 && rootWidth < COMPACT_MIN_W
+  const rowHeight = compact ? COMPACT_ROW_H : GRAPH_ROW_H
   const { authors, reload: reloadTree } = useBranchTree(remote, sessionId, refreshKey)
   const detail = useCommitDetail(remote, sessionId, defaultDiffView)
   const { commits, loading, listError, hasMore, listRef, loadMore } = useHistory(
@@ -152,7 +163,7 @@ export function OverviewTab({ remote, sessionId, refreshKey, defaultDiffView, t,
       : plusCommits.findIndex((c) => c.refs.some((r) => plusRefName(r) === pendingScroll))
     if (idx >= 0) {
       const el = listRef.current
-      if (el !== null) el.scrollTop = Math.max(0, idx * GRAPH_ROW_H - el.clientHeight / 2 + GRAPH_ROW_H / 2)
+      if (el !== null) el.scrollTop = Math.max(0, idx * rowHeight - el.clientHeight / 2 + rowHeight / 2)
       const target = commits[idx]
       if (target !== undefined) {
         void detail.select(target)
@@ -164,15 +175,15 @@ export function OverviewTab({ remote, sessionId, refreshKey, defaultDiffView, t,
     } else {
       setPendingScroll(null)
     }
-  }, [commits, pendingScroll, headHash, hasMore, loadMore, plusCommits])
-  const svgW = useMemo(() => {
-    if (full === null) return 0
-    let max = 0
-    for (const m of full.commitLeftMargin) if (m > max) max = m
-    for (const d of full.dots) if (d.center.x > max) max = d.center.x
-    return Math.ceil(max * GRAPH_X_SCALE) + 10
-  }, [full])
-  const totalH = commits.length * GRAPH_ROW_H
+  }, [commits, pendingScroll, headHash, hasMore, loadMore, plusCommits, rowHeight])
+  const graphMax = useMemo(() => (full === null ? 0 : graphMaxUnits(full)), [full])
+  const compactFit = useMemo(() => fitCompactGraph(graphMax, rootWidth), [graphMax, rootWidth])
+  // Both layouts indent each row after its own rightmost lane. Compact rows
+  // are taller (Y scaled) and compress lane pitch only when the widest graph
+  // indent would exceed 40% of the list.
+  const svgW = compact ? compactFit.svgWidth : Math.ceil(graphMax * GRAPH_X_SCALE) + 10
+  const xFactor = compact ? compactFit.xFactor : 1
+  const totalH = commits.length * rowHeight
 
   const onScroll = (): void => {
     const el = listRef.current
@@ -222,7 +233,7 @@ export function OverviewTab({ remote, sessionId, refreshKey, defaultDiffView, t,
 
   const bottomOpen = selected !== null
 
-  return h('div', { className: 'ggp' }, [
+  return h('div', { className: 'ggp', ref: setRootEl }, [
     // file-diff modal (click a changed file in the bottom Changes tab)
     renderFileDiffModal(detail.fileDiff, {
       text: detail.fileDiffText,
@@ -275,12 +286,15 @@ export function OverviewTab({ remote, sessionId, refreshKey, defaultDiffView, t,
         commits.length === 0
           ? h('div', { className: 'gp-empty' }, loading ? t('common.loading') : listError ? t('overview.loadFailed') : t('overview.noResults'))
           : h('div', { className: 'ggp-canvas', style: { height: totalH, position: 'relative' } }, [
-            full !== null ? renderGraphSvg(full, svgW) : null,
+            full !== null ? renderGraphSvg(full, svgW, rowHeight, xFactor) : null,
             ...commits.map((commit, index) => renderPlusRow(commit, {
               selected: selected?.hash === commit.hash,
               dimmed: !searching && anchorSet.size > 0 && !anchorSet.has(commit.hash),
               isHead: headHash != null && headHash !== '' && (commit.hash === headHash || commit.hash.startsWith(headHash)),
               margin: full?.commitLeftMargin[index] ?? 0,
+              compact,
+              rowHeight,
+              xFactor,
               nodeColor: full !== null && full.dots[index] !== undefined
                 ? resolveGraphColor(GRAPH_PALETTE, full.dots[index]!.color, full.dots[index]!.colorOverride)
                 : '#888',
@@ -427,17 +441,23 @@ interface HoverCardCbs {
   t: (key: GitKey, params?: Record<string, string | number>) => string
 }
 
-/** Floating card showing a commit's full message (comment), anchored near the pointer. */
+/**
+ * Floating card showing a commit's message, for a hovering mouse only. Touch
+ * input never reaches here (see isHoverPointer); a tap opens the bottom detail
+ * instead. Placement keeps the card inside the viewport on narrow windows.
+ */
 function renderHoverCard(
   hover: { commit: GraphCommit; x: number; y: number } | null,
   body: string | null,
   t: HoverCardCbs['t'],
 ): JSX.Element | null {
   if (hover === null || typeof document === 'undefined') return null
-  const maxW = 460
-  const left = Math.min(hover.x + 16, (typeof window !== 'undefined' ? window.innerWidth : 1200) - maxW - 12)
-  const top = hover.y + 14
-  const card = h('div', { className: 'gp-hovercard', style: { left, top, maxWidth: maxW } }, [
+  const viewport = typeof window !== 'undefined'
+    ? { width: window.innerWidth, height: window.innerHeight }
+    : { width: 1200, height: 800 }
+  const place = placeHoverCard(hover, viewport)
+  const vertical = place.side === 'below' ? { top: place.top } : { bottom: place.bottom }
+  const card = h('div', { className: 'gp-hovercard', style: { left: place.left, width: place.width, maxWidth: place.maxWidth, maxHeight: place.maxHeight, ...vertical } }, [
     h('div', { key: 'subj', className: 'gp-hovercard__subject' }, hover.commit.subject),
     h('div', { key: 'meta', className: 'gp-hovercard__meta' }, [
       h('span', { key: 'h', className: 'gp-commit-hash' }, hover.commit.shortHash),
@@ -460,6 +480,12 @@ interface PlusRowCbs {
   isHead: boolean
   /** Message start X (unit coords) for this row. */
   margin: number
+  /** Two-line phone layout: subject owns line 1, metadata moves to line 2. */
+  compact: boolean
+  /** Row height in px (30 wide, COMPACT_ROW_H compact); graph Y scales with it. */
+  rowHeight: number
+  /** Graph X compression factor (1 wide); scales each row's indent with its lanes. */
+  xFactor: number
   /** Resolved rail color of this row's node. */
   nodeColor: string
   localOnly: boolean
@@ -480,12 +506,12 @@ interface PlusRowCbs {
  * continuous rails drawn twice (faint halo + core), merge links as quadratics,
  * one dot per commit. Pointer-transparent so rows keep their clicks.
  */
-function renderGraphSvg(full: FullGraphData, width: number): JSX.Element {
-  const totalH = full.dots.length * GRAPH_ROW_H
+function renderGraphSvg(full: FullGraphData, width: number, rowHeight: number, xFactor: number): JSX.Element {
+  const totalH = full.dots.length * rowHeight
   const els: JSX.Element[] = []
   for (let i = 0; i < full.paths.length; i++) {
     const p = full.paths[i]!
-    const d = buildPathD(p.points)
+    const d = buildPathD(p.points, { rowHeight, xFactor })
     if (!d) continue
     const color = resolveGraphColor(GRAPH_PALETTE, p.color, p.colorOverride)
     els.push(h('path', { key: `p${i}h`, d, fill: 'none', stroke: color, strokeWidth: 5, opacity: 0.07, strokeLinecap: 'round' }))
@@ -494,15 +520,15 @@ function renderGraphSvg(full: FullGraphData, width: number): JSX.Element {
   for (let i = 0; i < full.links.length; i++) {
     const l = full.links[i]!
     const color = resolveGraphColor(GRAPH_PALETTE, l.color, l.colorOverride)
-    const d = `M ${laneX(l.start.x)} ${l.start.y * GRAPH_ROW_H} Q ${laneX(l.control.x)} ${l.control.y * GRAPH_ROW_H}, ${laneX(l.end.x)} ${l.end.y * GRAPH_ROW_H}`
+    const d = `M ${laneX(l.start.x) * xFactor} ${l.start.y * rowHeight} Q ${laneX(l.control.x) * xFactor} ${l.control.y * rowHeight}, ${laneX(l.end.x) * xFactor} ${l.end.y * rowHeight}`
     els.push(h('path', { key: `l${i}h`, d, fill: 'none', stroke: color, strokeWidth: 5, opacity: 0.07, strokeLinecap: 'round' }))
     els.push(h('path', { key: `l${i}`, d, fill: 'none', stroke: color, strokeWidth: 2, opacity: 0.85, strokeLinecap: 'round' }))
   }
   for (let i = 0; i < full.dots.length; i++) {
     const dot = full.dots[i]!
     const color = resolveGraphColor(GRAPH_PALETTE, dot.color, dot.colorOverride)
-    const cx = laneX(dot.center.x)
-    const cy = dot.center.y * GRAPH_ROW_H
+    const cx = laneX(dot.center.x) * xFactor
+    const cy = dot.center.y * rowHeight
     const bg = 'var(--dsw-alias-bg-layer-1)'
     if (dot.type === 'head') {
       els.push(h('circle', { key: `d${i}`, cx, cy, r: 5, fill: bg, stroke: color, strokeWidth: 2 }))
@@ -516,51 +542,78 @@ function renderGraphSvg(full: FullGraphData, width: number): JSX.Element {
   return h('svg', { key: 'svg', className: 'ggp-lines', width, height: totalH }, els)
 }
 
-const REF_TYPE_ORDER: Record<string, number> = { head: 0, branch: 1, 'remote-branch': 2, tag: 3, stash: 4 }
-
 function renderPlusRow(commit: GraphCommit, cb: PlusRowCbs): JSX.Element {
-  const badges = [...commit.refs]
-    .sort((a, b) => {
-      const ta = a.head ? 'head' : a.kind === 'remote' ? 'remote-branch' : a.kind
-      const tb = b.head ? 'head' : b.kind === 'remote' ? 'remote-branch' : b.kind
-      return (REF_TYPE_ORDER[ta] ?? 4) - (REF_TYPE_ORDER[tb] ?? 4)
-    })
-    .map((r) => {
-      const isHead = r.head
-      const isTag = r.kind === 'tag'
-      const text = r.name
-      return h('span', {
-        key: `${r.kind}:${r.name}`,
-        className: `gp-ref-badge${isHead ? ' gp-ref-badge--head' : ''}${isTag ? ' gp-ref-badge--fixed' : ''}`,
-        style: { '--badge-color': isTag ? '#f0c040' : cb.nodeColor },
-        title: text,
-      }, text)
-    })
-  return h('div', {
+  const refs = cb.compact
+    ? compactRefs(commit.refs)
+    : { shown: orderCommitRefs(commit.refs), hidden: [] as readonly GitRef[] }
+  const badges = refs.shown.map((r) => {
+    const isHead = r.head
+    const isTag = r.kind === 'tag'
+    const text = r.name
+    return h('span', {
+      key: `${r.kind}:${r.name}`,
+      className: `gp-ref-badge${isHead ? ' gp-ref-badge--head' : ''}${isTag ? ' gp-ref-badge--fixed' : ''}${cb.compact ? ' ggp-ref-badge--compact' : ''}`,
+      style: { '--badge-color': isTag ? '#f0c040' : cb.nodeColor },
+      title: text,
+    }, text)
+  })
+  const localDot = cb.localOnly ? h('span', { key: 'ld', className: 'ggp-localdot', title: cb.t('graph.notPushed') }) : null
+  const remoteDot = cb.remoteOnly ? h('span', { key: 'rd', className: 'ggp-remotedot', title: cb.t('graph.remoteOnly') }) : null
+  const subject = h('span', { key: 's', className: 'ggp-subject', title: commit.subject }, commit.subject)
+  const avatar = cb.avatarUrl !== null ? h('img', {
+    key: 'av', className: 'ggp-avatar', src: cb.avatarUrl, alt: '',
+    onError: (e: { currentTarget: HTMLImageElement }) => { e.currentTarget.style.display = 'none' },
+  }) : null
+  const authorName = h('span', { key: 'n', className: 'ggp-authorname' }, commit.author)
+  const hash = h('span', { key: 'h', className: 'gp-commit-hash', title: commit.hash }, commit.shortHash)
+  const date = h('span', { key: 'd', className: 'gp-commit-date', title: absoluteTime(commit.dateIso) }, timeAgo(commit.dateIso, cb.now, cb.t))
+  const rowProps = {
     key: commit.hash,
-    className: `gp-commit-row ggp-row${cb.selected ? ' gp-commit-row--active' : ''}${cb.dimmed ? ' ggp-row--dim' : ''}${cb.isHead ? ' ggp-row--head' : ''}`,
-    style: { height: GRAPH_ROW_H, gridTemplateColumns: GRID_TPL },
+    className: `gp-commit-row ggp-row${cb.compact ? ' ggp-row--compact' : ''}${cb.selected ? ' gp-commit-row--active' : ''}${cb.dimmed ? ' ggp-row--dim' : ''}${cb.isHead ? ' ggp-row--head' : ''}`,
+    style: cb.compact ? { height: cb.rowHeight } : { height: cb.rowHeight, gridTemplateColumns: GRID_TPL },
     onClick: cb.onSelect,
     onDoubleClick: cb.onCheckout,
     onContextMenu: (e: { preventDefault: () => void; clientX: number; clientY: number }) => { e.preventDefault(); cb.onMenu(e.clientX, e.clientY) },
-    onMouseEnter: (e: { clientX: number; clientY: number }) => cb.onHoverEnter(commit, e.clientX, e.clientY),
-    onMouseLeave: cb.onHoverLeave,
-  }, [
-    h('div', { key: 'm', className: 'ggp-msg', style: { paddingLeft: cb.margin * GRAPH_X_SCALE + 4 } }, [
-      cb.localOnly ? h('span', { key: 'ld', className: 'ggp-localdot', title: cb.t('graph.notPushed') }) : null,
-      cb.remoteOnly ? h('span', { key: 'rd', className: 'ggp-remotedot', title: cb.t('graph.remoteOnly') }) : null,
+    // Hover preview is mouse-only. A touch tap also fires synthetic mouse/pointer
+    // enter events; opening the card there would cover the row and the detail
+    // panel that the tap just opened.
+    onPointerEnter: (e: { pointerType?: string; clientX: number; clientY: number }) => {
+      if (isHoverPointer(e.pointerType)) cb.onHoverEnter(commit, e.clientX, e.clientY)
+    },
+    onPointerLeave: cb.onHoverLeave,
+  }
+  if (cb.compact) {
+    // Line 1 is the subject alone, so badges or a long author can never push
+    // it out. Line 2 keeps the refs (one badge + "+N") and secondary metadata.
+    const hiddenTitle = refs.hidden.map((r) => r.name).join(', ')
+    const more = refs.hidden.length > 0
+      ? h('span', { key: 'more', className: 'ggp-ref-more', title: hiddenTitle }, `+${refs.hidden.length}`)
+      : null
+    return h('div', rowProps, [
+      h('div', { key: 'm', className: 'ggp-msg ggp-msg--compact', style: { paddingLeft: commitTextIndent(cb.margin, cb.xFactor) } }, [
+        subject,
+        h('div', { key: 'meta', className: 'ggp-compact__meta' }, [
+          localDot,
+          remoteDot,
+          ...badges,
+          more,
+          h('span', { key: 'a', className: 'gp-commit-author ggp-compact__author' }, [avatar, authorName]),
+          hash,
+          date,
+        ]),
+      ]),
+    ])
+  }
+  return h('div', rowProps, [
+    h('div', { key: 'm', className: 'ggp-msg', style: { paddingLeft: commitTextIndent(cb.margin, cb.xFactor) } }, [
+      localDot,
+      remoteDot,
       ...badges,
-      h('span', { key: 's', className: 'ggp-subject' }, commit.subject),
+      subject,
     ]),
-    h('div', { key: 'a', className: 'gp-commit-author' }, [
-      cb.avatarUrl !== null ? h('img', {
-        key: 'av', className: 'ggp-avatar', src: cb.avatarUrl, alt: '',
-        onError: (e: { currentTarget: HTMLImageElement }) => { e.currentTarget.style.display = 'none' },
-      }) : null,
-      h('span', { key: 'n', className: 'ggp-authorname' }, commit.author),
-    ]),
-    h('div', { key: 'h', className: 'gp-commit-hash', title: commit.hash }, commit.shortHash),
-    h('div', { key: 'd', className: 'gp-commit-date', title: absoluteTime(commit.dateIso) }, timeAgo(commit.dateIso, cb.now, cb.t)),
+    h('div', { key: 'a', className: 'gp-commit-author' }, [avatar, authorName]),
+    hash,
+    date,
   ])
 }
 

@@ -371,7 +371,7 @@ const CSS = `
 .gp-modal__scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;font-family:var(--dsw-font-mono,monospace);font-size:12px;background:var(--dsw-alias-bg-layer-2)}
 
 /* commit hover card (middle column): pointer-anchored, lists changed files */
-.gp-hovercard{position:fixed;z-index:70;padding:10px 12px;border:1px solid var(--dsw-alias-border-l1,var(--dsw-alias-border-l2));border-radius:10px;background:var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-layer-2));box-shadow:0 8px 28px rgba(0,0,0,.2),0 1px 3px rgba(0,0,0,.12);font-size:12px;pointer-events:none;max-height:60vh;overflow:hidden;display:flex;flex-direction:column}
+.gp-hovercard{position:fixed;z-index:70;box-sizing:border-box;padding:10px 12px;border:1px solid var(--dsw-alias-border-l1,var(--dsw-alias-border-l2));border-radius:10px;background:var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-layer-2));box-shadow:0 8px 28px rgba(0,0,0,.2),0 1px 3px rgba(0,0,0,.12);font-size:12px;pointer-events:none;max-height:60vh;overflow:hidden;display:flex;flex-direction:column}
 .gp-hovercard__subject{font-weight:600;color:var(--dsw-alias-label-primary);margin-bottom:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gp-hovercard__meta{display:flex;gap:8px;font-size:11px;color:var(--dsw-alias-label-tertiary);margin-bottom:8px}
 .gp-hovercard__loading{font-size:11px;color:var(--dsw-alias-label-tertiary)}
@@ -662,7 +662,9 @@ const CSS = `
 .ggp-list{position:relative}
 .ggp-canvas{position:relative}
 .ggp-lines{position:absolute;top:0;left:0;pointer-events:none;z-index:3}
-.ggp-row{position:relative;z-index:1}
+/* border-box keeps the inline height equal to the graph's row pitch even if a
+ * host stylesheet lacks a global reset (the row has a 1px bottom border). */
+.ggp-row{position:relative;z-index:1;box-sizing:border-box}
 .ggp-row--head .ggp-subject{font-weight:600}
 .ggp-row--dim .ggp-subject,.ggp-row--dim .gp-commit-author,.ggp-row--dim .gp-commit-hash,.ggp-row--dim .gp-commit-date{opacity:.55}
 .ggp-msg{flex:1;min-width:0;display:flex;align-items:center;gap:5px;padding-right:10px;overflow:hidden}
@@ -681,6 +683,35 @@ const CSS = `
 .gp-ref-badge::before{content:'';position:absolute;left:0;top:0;bottom:0;width:var(--badge-bar-width,4px);background:var(--badge-color)}
 .gp-ref-badge--fixed{background:color-mix(in srgb,var(--badge-color) 20%,transparent)}
 .gp-ref-badge--head{background:color-mix(in srgb,var(--badge-color) 55%,transparent);font-weight:600}
+
+/* Compact commit rows (phone / narrow content pane): two lines, subject first.
+ * Line 1 is the subject alone; refs and metadata share line 2. The graph is an
+ * overlay, so each row is padded past its own rightmost lane inline — the same
+ * per-row indent the desktop rows use. */
+.gp-commit-row.ggp-row--compact{display:flex;align-items:center;padding:0 10px}
+/* The text column is its own size container so the rules below follow the
+ * space actually left for text (after that row's graph indent), not the row width. */
+.ggp-msg--compact{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:2px;padding-right:0;overflow:hidden;container:gp-compact/inline-size}
+.ggp-msg--compact .ggp-subject{flex:none;width:100%;font-size:13px;line-height:18px;color:var(--dsw-alias-label-primary)}
+.ggp-compact__meta{display:flex;align-items:center;gap:6px;min-width:0;height:18px;overflow:hidden;font-size:11px;line-height:18px}
+/* Author yields first: the name ellipsizes while hash and time stay readable. */
+.ggp-compact__meta .gp-commit-author{flex:0 1 auto;min-width:0;gap:4px}
+.ggp-compact__meta .ggp-avatar,.ggp-compact__meta .gp-avatar-fallback{width:16px;height:16px}
+.ggp-compact__meta .gp-commit-hash,.ggp-compact__meta .gp-commit-date{flex:none;white-space:nowrap}
+.ggp-compact__meta .ggp-localdot,.ggp-compact__meta .ggp-remotedot{flex:none}
+/* One prioritized ref badge; long branch names truncate instead of crowding. */
+.gp-ref-badge.ggp-ref-badge--compact{display:inline-block;box-sizing:border-box;flex:0 0 auto;min-width:0;max-width:84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:top}
+.ggp-ref-more{flex:none;display:inline-flex;align-items:center;height:17px;padding:0 5px;border-radius:4px;font-size:10px;line-height:17px;white-space:nowrap;color:var(--dsw-alias-label-tertiary);background:color-mix(in srgb,var(--dsw-alias-label-primary) 8%,transparent)}
+/* When the text column is under 250px (small phones, or a row whose graph
+ * indent uses most of the 40% budget) drop the author so the badge, hash and
+ * time still fit whole; the author remains in the commit detail below. The
+ * badge may shrink here only when an unusually long name would otherwise
+ * push the time out. */
+@container gp-compact (max-width:249px){
+  .ggp-compact__meta{gap:4px}
+  .ggp-compact__meta .ggp-compact__author{display:none}
+  .gp-ref-badge.ggp-ref-badge--compact{flex:0 1 auto;max-width:82px}
+}
 
 /* right-click context menu (official Menu metrics: 4px card, md radius, 34px rows) */
 .gp-ctx-backdrop{position:fixed;inset:0;z-index:1099}

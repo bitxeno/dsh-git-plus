@@ -54,6 +54,18 @@ describe('buildFullGraph (git-graph-plus port)', () => {
     const straight = buildPathD([{ x: 1, y: 0 }, { x: 1, y: 1 }])
     assert.ok(straight.includes('L'))
   })
+  it('buildPathD scales Y for taller compact rows and X for a capped gutter', () => {
+    const line = [{ x: 10, y: 0.5 }, { x: 10, y: 1.5 }]
+    // Default stays in the original 30px row units.
+    assert.equal(buildPathD(line), 'M 10.5 15 L 10.5 45')
+    // 56px rows: node centres move from 15/45 to 28/84.
+    assert.equal(buildPathD(line, { rowHeight: 56 }), 'M 10.5 28 L 10.5 84')
+    // Half lane pitch compresses X without touching the row height.
+    assert.equal(buildPathD(line, { rowHeight: 56, xFactor: 0.5 }), 'M 5.25 28 L 5.25 84')
+    // The S-curve bend follows the row scale instead of staying a 4px kink.
+    const bend = buildPathD([{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: 2 }], { rowHeight: 60 })
+    assert.ok(bend.includes('C 1.05 38, 0 22, 0 60 L 0 120'))
+  })
   it('computeCurrentBranchSet walks HEAD ancestors only', () => {
     const set = computeCurrentBranchSet(linear)
     assert.deepEqual([...set].sort(), ['c1', 'c2', 'c3'])

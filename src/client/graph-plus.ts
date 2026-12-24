@@ -415,19 +415,34 @@ export function buildFullGraph(
 
 // ── SVG path rendering (SourceGit DrawCurves port) ─────────────────────────
 
-export function buildPathD(points: Array<{ x: number; y: number }>): string {
+export interface GraphRenderScale {
+  /** Row height in px; layout Y units are multiplied by this. */
+  readonly rowHeight?: number
+  /** Multiplier on lane X coordinates (default 1 = natural width). */
+  readonly xFactor?: number
+}
+
+/**
+ * SVG path for one rail. Layout stays in its original units (30px rows,
+ * GRAPH_X_SCALE lanes); the renderer may scale Y for taller compact rows and
+ * compress X when the graph gutter is capped.
+ */
+export function buildPathD(points: Array<{ x: number; y: number }>, scale: GraphRenderScale = {}): string {
   if (points.length < 2) return ''
+  const rowHeight = scale.rowHeight ?? GRAPH_ROW_H
+  const xFactor = scale.xFactor ?? 1
+  const bend = 4 * (rowHeight / GRAPH_ROW_H)
   const parts: string[] = []
-  let last = { x: laneX(points[0]!.x), y: points[0]!.y * GRAPH_ROW_H }
+  let last = { x: laneX(points[0]!.x) * xFactor, y: points[0]!.y * rowHeight }
   parts.push(`M ${last.x} ${last.y}`)
   for (let i = 1; i < points.length; i++) {
-    const cur = { x: laneX(points[i]!.x), y: points[i]!.y * GRAPH_ROW_H }
+    const cur = { x: laneX(points[i]!.x) * xFactor, y: points[i]!.y * rowHeight }
     if (cur.x > last.x) {
       parts.push(`Q ${cur.x} ${last.y}, ${cur.x} ${cur.y}`)
     } else if (cur.x < last.x) {
       if (i < points.length - 1) {
         const midY = (last.y + cur.y) / 2
-        parts.push(`C ${last.x} ${midY + 4}, ${cur.x} ${midY - 4}, ${cur.x} ${cur.y}`)
+        parts.push(`C ${last.x} ${midY + bend}, ${cur.x} ${midY - bend}, ${cur.x} ${cur.y}`)
       } else {
         parts.push(`Q ${last.x} ${cur.y}, ${cur.x} ${cur.y}`)
       }
