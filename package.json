@@ -3,7 +3,7 @@
   "version": "0.1.61",
   "description": "dsh panel plugin: sidebar git management — Local Changes / All Commits, branch/tag/stash management, merge with conflict handling.",
   "type": "module",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "icon": "./icon.svg",
   "repository": {
     "type": "git",
