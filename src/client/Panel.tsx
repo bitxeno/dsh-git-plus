@@ -204,7 +204,7 @@ export function Panel({ ctx, sessionId, t }: PanelProps): JSX.Element {
         snapshot.operation !== null || (snapshot.conflictFiles?.length ?? 0) > 0
           ? h(ConflictBanner, { key: 'cf', remote, sessionId, onAction, t })
           : null,
-        h(ChangesTab, { key: `${sessionId}-local`, remote, sessionId, snapshot, onAction, t,
+        h(ChangesTab, { key: `${sessionId}-local`, remote, sessionId, snapshot, narrow, active: showLocal, onAction, t,
           onPreviewFile: (path) => setModal({ kind: 'preview', path }),
           onStashPaths: (paths, includeUntracked) => setModal({ kind: 'stash', paths, includeUntracked }),
           onDiscardPaths: (paths, count) => setModal({

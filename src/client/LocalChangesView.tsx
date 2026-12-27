@@ -10,7 +10,9 @@ import type { DirEntry, GitAction, GitChange, GitSnapshot } from './types'
 import type { GitKey } from './locales'
 import { ChangeStats } from './ChangeStats'
 import { DiffView, diffSummary, type DiffMode } from './DiffView'
-import { ChevronIcon, EyeIcon, FolderIcon, MoreIcon } from './icons'
+import { ChevronIcon, DiffIcon, EyeIcon, FolderIcon, MoreIcon } from './icons'
+import { FileDiffModal } from './FileDiffModal'
+import { isDoubleTap, type TapSample } from './double-tap'
 import { buildFileTree, type FileTreeNode } from './file-tree'
 import { Tip } from './Tip'
 import { statusChar, statusClass } from './status'
@@ -27,6 +29,10 @@ interface ChangesTabProps {
   readonly remote: GitPanelRemote
   readonly sessionId: string
   readonly snapshot: GitSnapshot
+  /** Measured narrow layout: the row's diff button opens the full-screen detail. */
+  readonly narrow: boolean
+  /** False while another view is shown; a portaled detail must close with it. */
+  readonly active: boolean
   readonly onAction: (action: GitAction) => Promise<{ ok: boolean; error?: string }>
   readonly onStashPaths: (paths: readonly string[], includeUntracked: boolean) => void
   readonly onDiscardPaths: (paths: readonly string[], count: number) => void
@@ -42,7 +48,23 @@ interface ChangeMenuState {
   readonly target: ChangeMenuTarget
 }
 
-export function ChangesTab({ remote, sessionId, snapshot, onAction, onStashPaths, onDiscardPaths, onPreviewFile, t }: ChangesTabProps): JSX.Element {
+/** Structural slice of a React pointer event used by the touch double-tap recognizer. */
+interface RowPointerEvent {
+  readonly pointerType?: string
+  readonly isPrimary?: boolean
+  readonly clientX: number
+  readonly clientY: number
+  readonly target: unknown
+}
+
+/** Taps on a trailing action button belong to that button, never to the row gesture. */
+function insideRowActions(target: unknown): boolean {
+  if (target === null || typeof target !== 'object') return false
+  const el = target as { closest?: (selector: string) => unknown }
+  return typeof el.closest === 'function' && el.closest('.gp-file-row__actions, .gp-tdir__actions') !== null
+}
+
+export function ChangesTab({ remote, sessionId, snapshot, narrow, active, onAction, onStashPaths, onDiscardPaths, onPreviewFile, t }: ChangesTabProps): JSX.Element {
   const [message, setMessage] = useState('')
   const [amend, setAmend] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -79,8 +101,12 @@ export function ChangesTab({ remote, sessionId, snapshot, onAction, onStashPaths
   }, [remote, sessionId])
   const [diffPath, setDiffPath] = useState<{ path: string; base: 'worktree' | 'staged' } | null>(null)
   const [diffText, setDiffText] = useState<string | null>(null)
+  const [diffError, setDiffError] = useState(false)
   const [diffMode, setDiffMode] = useState<DiffMode>(() => snapshot.defaultDiffView)
   const [expanded, setExpanded] = useState(false)
+  // Narrow only: whether the full-screen diff detail is showing. Independent
+  // from diffPath so going back keeps the row selected and its data warm.
+  const [detailOpen, setDetailOpen] = useState(false)
   const [amendPrefilled, setAmendPrefilled] = useState(false)
   // On-demand worktree listings under expanded untracked-dir leaves
   // (`git status` collapses such dirs to one entry, so the tree cannot show
@@ -89,6 +115,31 @@ export function ChangesTab({ remote, sessionId, snapshot, onAction, onStashPaths
   const [listingDirs, setListingDirs] = useState<ReadonlySet<string>>(new Set())
   const diffSeq = useRef(0)
   const fetchedAt = useRef(new Map<string, number>())
+  const wasNarrow = useRef(narrow)
+  // Touch double-tap staging. Native dblclick is unreliable on phones, so
+  // narrow rows recognize two touch pointerups themselves; the timestamp also
+  // suppresses a synthetic dblclick from the same gesture.
+  const lastTap = useRef<TapSample | null>(null)
+  const touchStageAt = useRef(0)
+
+  /** Record a touch pointerup; true when it completes a double tap on one row. */
+  const registerTouchTap = useCallback((key: string, e: RowPointerEvent): boolean => {
+    if ((e.pointerType !== 'touch' && e.pointerType !== 'pen') || e.isPrimary === false || insideRowActions(e.target)) {
+      lastTap.current = null
+      return false
+    }
+    const sample: TapSample = { key, time: Date.now(), x: e.clientX, y: e.clientY }
+    if (isDoubleTap(lastTap.current, sample)) {
+      lastTap.current = null
+      touchStageAt.current = sample.time
+      return true
+    }
+    lastTap.current = sample
+    return false
+  }, [])
+
+  /** True while a native dblclick would only repeat a touch double tap we already ran. */
+  const recentTouchStage = useCallback((): boolean => Date.now() - touchStageAt.current < 700, [])
 
   // Two blocks like the reference layout: Unstaged (tracked + untracked,
   // anything not staged) first, then Staged.
@@ -215,14 +266,48 @@ export function ChangesTab({ remote, sessionId, snapshot, onAction, onStashPaths
     setActiveDir(null)
     // Only blank the pane on a user-initiated open; a background re-pull keeps
     // the current text so a poll/snapshot tick doesn't flash "Loading".
-    if (!keepPrevious) setDiffText(null)
+    if (!keepPrevious) { setDiffText(null); setDiffError(false) }
     setExpanded(expand)
     const res = await remote.query({ sessionId, query: { kind: 'diff', path, base, ...(expand ? { context: 100000 } : {}) } })
     if (seq !== diffSeq.current) return
     const diff = queryAs(res, 'diff')
-    if (diff !== null) setDiffText(diff.text)
-    else setDiffText('')
+    if (diff !== null) { setDiffText(diff.text); setDiffError(false) }
+    else { setDiffText(null); setDiffError(true) }
   }, [remote, sessionId])
+
+  const retryDiff = useCallback(() => {
+    if (diffPath !== null) void showDiff(diffPath.path, diffPath.base, expanded)
+  }, [diffPath, expanded, showDiff])
+
+  /** Drop the active diff (and ignore any in-flight response) without touching row selection. */
+  const clearDiff = useCallback(() => {
+    diffSeq.current += 1
+    setDiffPath(null)
+    setDiffText(null)
+    setDiffError(false)
+    setExpanded(false)
+    setDetailOpen(false)
+  }, [])
+
+  // Going wide hands the active file back to the right-hand pane. Turning
+  // narrow with a file already selected opens the same detail on the phone.
+  // diffPath is deliberately not a dependency: a poll refreshes its identity
+  // and must not reopen a detail the reader just dismissed.
+  useEffect(() => {
+    const becameNarrow = narrow && !wasNarrow.current
+    wasNarrow.current = narrow
+    if (!narrow || !active) { setDetailOpen(false); return }
+    if (becameNarrow && diffPath !== null) setDetailOpen(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [narrow, active])
+
+  // Esc dismisses the narrow detail first; a second Esc clears row selection.
+  useEffect(() => {
+    if (!narrow || !detailOpen) return
+    const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') setDetailOpen(false) }
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('keydown', onKey) }
+  }, [narrow, detailOpen])
 
   // Re-pull the open diff after snapshot changes (content may have shifted);
   // keep the old text visible during the refetch to avoid a Loading flash.
@@ -243,7 +328,7 @@ export function ChangesTab({ remote, sessionId, snapshot, onAction, onStashPaths
         if (first !== undefined && listing.entries.some((e) => e.name === first)) { listed = true; break }
       }
     }
-    if (!inSnapshot && !listed) { setDiffPath(null); setDiffText(null); return }
+    if (!inSnapshot && !listed) { clearDiff(); return }
     void showDiff(diffPath.path, diffPath.base, expanded, true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snapshot, listedDirs])
@@ -275,6 +360,7 @@ export function ChangesTab({ remote, sessionId, snapshot, onAction, onStashPaths
     const onKey = (e: KeyboardEvent): void => {
       const root = rootRef.current
       if (root === null || root.offsetParent === null) return
+      if (detailOpen) return
       if (!inList.current) return
       const target = e.target as HTMLElement | null
       const tag = target?.tagName?.toLowerCase()
@@ -294,7 +380,7 @@ export function ChangesTab({ remote, sessionId, snapshot, onAction, onStashPaths
     }
     window.addEventListener('keydown', onKey)
     return () => { window.removeEventListener('keydown', onKey) }
-  }, [snapshot, selected])
+  }, [snapshot, selected, detailOpen])
 
   const run = async (action: GitAction): Promise<boolean> => {
     if (busy) return false
@@ -471,7 +557,12 @@ export function ChangesTab({ remote, sessionId, snapshot, onAction, onStashPaths
               setDiffPath(null)
               setDiffText(null)
             },
-            onDoubleClick: () => stagePaths(paths, stagedSide),
+            onPointerUp: (e: RowPointerEvent) => {
+              if (narrow && registerTouchTap(dirKey, e)) stagePaths(paths, stagedSide)
+            },
+            onDoubleClick: (e: { target: unknown }) => {
+              if (!insideRowActions(e.target) && !recentTouchStage()) stagePaths(paths, stagedSide)
+            },
             onContextMenu: (e: { preventDefault: () => void; stopPropagation: () => void; clientX: number; clientY: number }) => {
               e.preventDefault(); e.stopPropagation()
               // Right-clicking outside the selection targets this folder alone;
@@ -492,7 +583,7 @@ export function ChangesTab({ remote, sessionId, snapshot, onAction, onStashPaths
             h('span', { key: 'act', className: 'gp-tdir__actions' }, [
               // Staged dirs have nothing to discard: `git restore` operates on
               // the worktree, not the index (see the file-row note).
-              stagedSide ? null : h(Tip, {
+              stagedSide || narrow ? null : h(Tip, {
                 key: 'dis', label: dirArmed ? t('changes.discardConfirm') : t('changes.discard'),
                 children: h('button', {
                   type: 'button', className: 'gp-icon-btn',
@@ -548,13 +639,19 @@ export function ChangesTab({ remote, sessionId, snapshot, onAction, onStashPaths
           armed: armedDiscard === rowKey,
           onOpen: (additive: boolean) => {
             // Same rule as folders: a plain click selects just this row (then
-            // Cmd/Ctrl+click extends), an additive click toggles it.
+            // Cmd/Ctrl+click extends), an additive click toggles it. Narrow
+            // taps only select; the row's diff button is the explicit viewer.
             if (additive) { toggleKey(rowKey); return }
             setSelected(new Set([rowKey]))
+            if (narrow) { clearDiff(); return }
             void showDiff(c.path, c.staged ? 'staged' : 'worktree')
           },
-          onStage: () => void run(c.staged ? { kind: 'unstage', paths: [c.path] } : { kind: 'stage', paths: [c.path] }),
+          narrow,
+          registerTouchTap,
+          recentTouchStage,
+          onDiff: () => { setDetailOpen(true); void showDiff(c.path, c.staged ? 'staged' : 'worktree') },
           onPreview: () => onPreviewFile(c.path),
+          onStage: () => void run(c.staged ? { kind: 'unstage', paths: [c.path] } : { kind: 'stage', paths: [c.path] }),
           onDiscard: () => {
             if (armedDiscard === rowKey) { void run({ kind: 'discard', paths: [c.path] }); setArmedDiscard(null) }
             else setArmedDiscard(rowKey)
@@ -681,9 +778,10 @@ export function ChangesTab({ remote, sessionId, snapshot, onAction, onStashPaths
       ]),
     ]),
     leftCol.divider,
-    // right diff
+    // right diff — wide only. Narrow renders the same diff inside FileDiffModal;
+    // leaving this pane mounted behind it would parse and highlight twice.
     h('div', { key: 'right', className: 'gp-changes__right' },
-      diffPath === null
+      narrow ? null : diffPath === null
         ? h('div', { className: 'gp-empty' }, t('changes.selectFile'))
         : h('div', { className: 'gp-diff' }, [
           h('div', { key: 'tb', className: 'gp-diff__toolbar' }, [
@@ -704,9 +802,32 @@ export function ChangesTab({ remote, sessionId, snapshot, onAction, onStashPaths
               segButtons<DiffMode>(['unified', 'split', 'before', 'after'], diffMode, setDiffMode, (m) => t(`diff.${m}` as GitKey))),
           ]),
           h('div', { key: 'scroll', className: 'gp-diff__scroll' },
-            diffText === null ? h('div', { className: 'gp-empty' }, t('common.loading')) : h(DiffView, { text: diffText, mode: diffMode, path: diffPath.path, remote, sessionId, imageSpec: { base: diffPath.base }, t })),
+            diffError
+              ? h('div', { className: 'gp-empty' }, [
+                h('span', { key: 'msg' }, t('overview.diffFailed')),
+                h('button', { key: 'retry', type: 'button', className: 'gp-btn gp-btn--primary gp-diff-state__btn', onClick: retryDiff }, t('common.retry')),
+              ])
+              : diffText === null ? h('div', { className: 'gp-empty' }, t('common.loading')) : h(DiffView, { text: diffText, mode: diffMode, path: diffPath.path, remote, sessionId, imageSpec: { base: diffPath.base }, t })),
         ])),
     menu !== null ? h(ContextMenu, { key: 'menu', x: menu.x, y: menu.y, items: menuItems, onClose: () => setMenu(null) }) : null,
+    active && narrow && detailOpen && diffPath !== null ? h(FileDiffModal, {
+      key: 'detail',
+      path: diffPath.path,
+      badge: diffPath.base === 'staged' ? t('changes.stagedBadge') : t('changes.worktreeBadge'),
+      text: diffText,
+      error: diffError,
+      mode: diffMode,
+      onMode: setDiffMode,
+      expanded,
+      onExpand: (expand) => { void showDiff(diffPath.path, diffPath.base, expand) },
+      onRetry: retryDiff,
+      onClose: () => setDetailOpen(false),
+      remote,
+      sessionId,
+      imageSpec: { base: diffPath.base },
+      compact: true,
+      t,
+    }) : null,
   ])
 }
 
@@ -731,9 +852,15 @@ interface RowActions {
   selected: boolean
   busy: boolean
   armed: boolean
+  /** Narrow layout swaps the eye for a diff button that opens the detail. */
+  narrow: boolean
+  /** Touch gesture recognizer shared by all rows in this list. */
+  registerTouchTap: (key: string, e: RowPointerEvent) => boolean
+  recentTouchStage: () => boolean
   onOpen: (additive: boolean) => void
-  onStage: () => void
+  onDiff: () => void
   onPreview: () => void
+  onStage: () => void
   onDiscard: () => void
   onMenu: (x: number, y: number) => void
   t: (key: GitKey, params?: Record<string, string | number>) => string
@@ -747,21 +874,43 @@ function renderFileRow(c: GitChange, a: RowActions): JSX.Element {
     style: { paddingLeft: 10 + a.depth * 16 },
     title: c.path,
     onClick: (e: { metaKey: boolean; ctrlKey: boolean }) => a.onOpen(e.metaKey || e.ctrlKey),
-    onDoubleClick: () => a.onStage(),
+    // Native dblclick covers a mouse on every width. Phones get an explicit
+    // two-tap recognizer because their browsers often never emit dblclick.
+    onPointerUp: (e: RowPointerEvent) => {
+      if (a.narrow && a.registerTouchTap(rowKeyOf(c), e)) a.onStage()
+    },
+    onDoubleClick: (e: { target: unknown }) => {
+      if (!insideRowActions(e.target) && !a.recentTouchStage()) a.onStage()
+    },
     onContextMenu: (e: { preventDefault: () => void; stopPropagation: () => void; clientX: number; clientY: number }) => { e.preventDefault(); e.stopPropagation(); a.onMenu(e.clientX, e.clientY) },
   }, [
     h('span', { key: 'st', className: `gp-status-badge ${statusClass(c.status)}` }, statusChar[c.status] ?? '?'),
     h('span', { key: 'nm', className: 'gp-tree-name' }, name),
     h('span', { key: 'act', className: 'gp-file-row__actions' }, [
-      h(Tip, {
-        key: 'view', label: a.t('menu.view'),
-        children: h('button', { type: 'button', className: 'gp-icon-btn', onClick: (e: Event) => { e.stopPropagation(); a.onPreview() } }, h(EyeIcon, { size: 14 })),
-      }),
+      // Wide keeps the eye (preview full file contents). Narrow turns the same
+      // slot into an explicit diff button: tapping the row itself only selects.
+      a.narrow
+        ? h(Tip, {
+          key: 'diff', label: a.t('changes.viewDiff'),
+          children: h('button', {
+            type: 'button', className: 'gp-icon-btn gp-row-diff', 'aria-label': a.t('changes.viewDiff'),
+            onClick: (e: Event) => { e.stopPropagation(); a.onDiff() },
+          }, h(DiffIcon, { size: 15 })),
+        })
+        : h(Tip, {
+          key: 'view', label: a.t('menu.view'),
+          children: h('button', {
+            type: 'button', className: 'gp-icon-btn gp-row-preview', 'aria-label': a.t('menu.view'),
+            onClick: (e: Event) => { e.stopPropagation(); a.onPreview() },
+          }, h(EyeIcon, { size: 14 })),
+        }),
       // Staged rows drop the discard action: `git restore` cannot target the
-      // index, so a staged file must be unstaged before its changes go.
-      c.staged ? null : h(Tip, {
+      // index, so a staged file must be unstaged before its changes go. Narrow
+      // layouts omit the inline discard entirely (it stays in the more menu),
+      // so only the diff/preview and more buttons occupy the trailing group.
+      c.staged || a.narrow ? null : h(Tip, {
         key: 'dis', label: a.armed ? a.t('changes.discardConfirm') : a.t('changes.discard'),
-        children: h('button', { type: 'button', className: 'gp-icon-btn', style: a.armed ? { color: 'var(--dsw-alias-state-error-primary)' } : {}, disabled: a.busy, onClick: (e: Event) => { e.stopPropagation(); a.onDiscard() } }, '↺'),
+        children: h('button', { type: 'button', className: 'gp-icon-btn gp-row-discard', style: a.armed ? { color: 'var(--dsw-alias-state-error-primary)' } : {}, disabled: a.busy, onClick: (e: Event) => { e.stopPropagation(); a.onDiscard() } }, '↺'),
       }),
       h(Tip, {
         key: 'more', label: a.t('menu.more'),
@@ -773,7 +922,3 @@ function renderFileRow(c: GitChange, a: RowActions): JSX.Element {
     ]),
   ])
 }
-
-
-
-

@@ -22,4 +22,6 @@ export { HOVER_CARD_GAP_X, HOVER_CARD_GAP_Y, HOVER_CARD_MARGIN, HOVER_CARD_MAX_H
 export { gitPanelRemoteOf, queryAs, hasSession } from './rpc.ts'
 export { quickFingerprint } from './controller.ts'
 export { splitHighlightSpans } from './code-spans.ts'
+export { COMPACT_DIFF_MODES, WIDE_DIFF_MODES, diffModeOptions, effectiveDiffMode, diffPaneState } from './diff-detail.ts'
+export { DOUBLE_TAP_MS, DOUBLE_TAP_DISTANCE_PX, isDoubleTap } from './double-tap.ts'
 export { activateGitTab, isGitTabActive, returnToConversation } from './jump.ts'

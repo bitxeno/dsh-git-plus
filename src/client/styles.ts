@@ -369,6 +369,34 @@ const CSS = `
 .gp-modal__sum{display:inline-flex;align-items:center;gap:8px;font-size:12px;font-family:var(--dsw-font-mono,ui-monospace,monospace);flex:none}
 .gp-modal__close{flex:none}
 .gp-modal__scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;font-family:var(--dsw-font-mono,monospace);font-size:12px;background:var(--dsw-alias-bg-layer-2)}
+/* Retry action shown when a local or commit file diff fails to load. */
+.gp-diff-state__btn{height:36px;padding:0 16px}
+/* Narrow file-diff detail (FileDiffModal compact): a full-screen sheet over
+ * the whole viewport. The dialog is portaled to body, so it cannot rely on
+ * the panel's narrow class; compact is passed from the measured layout. */
+/* Two classes: a legacy .gp-modal-backdrop rule later in this sheet lowers
+ * the z-index and re-centers the card; the sheet must win over it. */
+.gp-modal-backdrop.gp-modal-backdrop--sheet{height:100dvh;z-index:1000;padding:0;align-items:stretch;justify-content:stretch;background:var(--dsw-alias-bg-layer-2);backdrop-filter:none;animation:none}
+.gp-modal--sheet{width:100%;height:100%;max-width:none;max-height:none;box-sizing:border-box;border:0;border-radius:0;box-shadow:none;background:var(--dsw-alias-bg-layer-2);padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right);animation:none}
+.gp-sheet__bar{flex:none;display:flex;align-items:center;gap:8px;min-height:52px;padding:4px 10px 4px 6px;border-bottom:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2)}
+.gp-sheet__back{width:44px;height:44px;flex:none}
+.gp-sheet__title{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;line-height:1.25}
+.gp-sheet__dir{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--dsw-alias-label-tertiary)}
+.gp-sheet__name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:600;color:var(--dsw-alias-label-primary)}
+.gp-sheet__badge{flex:none;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 7px;border-radius:999px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-layer-1))}
+.gp-sheet__tools{flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:6px 10px;border-bottom:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2)}
+.gp-modal--sheet .gp-sheet__tools .gp-seg__btn{height:36px;padding:0 14px}
+.gp-modal--sheet .gp-sheet__tools .gp-diff__expand{height:36px;padding:0 12px}
+.gp-modal--sheet .gp-modal__scroll{background:var(--dsw-alias-bg-layer-2);font-size:12px}
+.gp-modal--sheet .gp-diff__unified{grid-template-columns:30px 30px 16px minmax(0,1fr)}
+.gp-modal--sheet .gp-diff__single{grid-template-columns:32px minmax(0,1fr)}
+.gp-modal--sheet .gp-diff-no{padding:0 3px;font-size:10px}
+.gp-modal--sheet .gp-diff-cell{padding:0 6px;overflow-wrap:anywhere;word-break:break-word}
+.gp-modal--sheet .gp-diff-row--hunk{padding:3px 8px}
+.gp-modal--sheet .gp-diff__large-btn{height:40px;padding:0 16px}
+/* An image diff stays one column on a phone: old above, new below. */
+.gp-modal--sheet .gp-imgcmp{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
+.gp-modal--sheet .gp-imgcmp--single{grid-template-rows:minmax(0,1fr)}
 
 /* commit hover card (middle column): pointer-anchored, lists changed files */
 .gp-hovercard{position:fixed;z-index:70;box-sizing:border-box;padding:10px 12px;border:1px solid var(--dsw-alias-border-l1,var(--dsw-alias-border-l2));border-radius:10px;background:var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-layer-2));box-shadow:0 8px 28px rgba(0,0,0,.2),0 1px 3px rgba(0,0,0,.12);font-size:12px;pointer-events:none;max-height:60vh;overflow:hidden;display:flex;flex-direction:column}
@@ -470,16 +498,26 @@ const CSS = `
  * The Changes/Files views sit side-by-side on desktop with a fixed-pixel left
  * column (inline flex-basis from the resizable hook, e.g. 380px). On a phone
  * that fixed width overflows the content pane and the outer overflow:hidden
- * clips the row's trailing action buttons (half an eye icon). !important beats
+ * clips the row's trailing action buttons. !important beats
  * the hook's inline flex-basis.
  * Changes stays list-only: the diff pane was entirely off-screen on a phone
  * anyway, and stacking it (or the commit box) would steal half the height from
- * the Unstaged/Staged groups. File viewing on touch stays available through
- * the preview modal behind the eye button. */
+ * the Unstaged/Staged groups. The row's diff button opens the full-screen
+ * FileDiffModal detail; tapping the row itself only selects it. Full file
+ * contents remain in the row's "more" menu. */
 .gp-plus__body--narrow .gp-changes__left{flex:1 1 auto !important;min-width:0 !important;width:auto !important;max-width:none !important}
 .gp-plus__body--narrow .gp-changes > .gp-resizer{display:none}
 .gp-plus__body--narrow .gp-changes__right{display:none}
-.gp-plus__body--narrow .gp-file-row__actions,.gp-plus__body--narrow .gp-tdir__actions{visibility:visible}
+/* Touch has no hover, so every row keeps its actions visible. Narrow layouts
+ * omit the inline discard button from the DOM (it remains in the more menu);
+ * the visible buttons sit adjacent in one tight trailing group. */
+.gp-plus__body--narrow .gp-file-row__actions,.gp-plus__body--narrow .gp-tdir__actions{visibility:visible;gap:0}
+/* Phone rows are 44px touch targets. File rows show diff + more; directory
+ * rows show more only. */
+/* manipulation keeps vertical pan/pinch but stops double-tap-to-zoom from
+ * swallowing the second tap of the stage/unstage gesture. */
+.gp-plus__body--narrow .gp-file-row,.gp-plus__body--narrow .gp-tdir{box-sizing:border-box;min-height:44px;padding-top:0;padding-bottom:0;touch-action:manipulation}
+.gp-plus__body--narrow .gp-file-row__actions .gp-icon-btn,.gp-plus__body--narrow .gp-tdir__actions .gp-icon-btn{width:44px;height:44px}
 /* Files keeps list + preview stacked: tree rows carry no action buttons, and
  * the stacked preview is the only way to see file content on a phone. */
 .gp-plus__body--narrow .gp-files{flex-direction:column}

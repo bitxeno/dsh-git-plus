@@ -11,7 +11,7 @@ import type { GitPanelRemote } from './rpc'
 import { queryAs } from './rpc'
 import type { GitRef, GraphCommit } from './types'
 import type { GitKey } from './locales'
-import { ChevronIcon, CloseIcon, FileIcon, RefreshIcon } from './icons'
+import { ChevronIcon, CloseIcon, RefreshIcon } from './icons'
 import {
   buildFullGraph, buildPathD, computeCurrentBranchSet, computeRefAncestorSet,
   GRAPH_PALETTE, GRAPH_ROW_H, GRAPH_X_SCALE,
@@ -21,16 +21,15 @@ import {
 import { buildFileTree } from './file-tree'
 import { absoluteDateTime, absoluteTime, timeAgo } from './time'
 import { statusChar, statusClass } from './status'
-import { DiffView, diffSummary, type DiffMode } from './DiffView'
 import { ContextMenu, copyText } from './ContextMenu'
 import { AuthorAvatar } from './AuthorAvatar'
 import { DropSelect } from './DropSelect'
 import { Tip } from './Tip'
+import { FileDiffModal } from './FileDiffModal'
 import { authorAvatarUrl, isGitHubRemote, parseGitHubRepo } from './avatar'
 import { IconUsersOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useGitHubAvatarMap } from './github-avatars'
 import { useBranchTree, useCommitDetail, useHistory, type HistoryFilter } from './overview-hooks'
-import { segButtons } from './seg'
 import { useElementWidth, useNarrow } from './narrow'
 import {
   commitTextIndent, compactRefs, COMPACT_MIN_W, COMPACT_ROW_H, fitCompactGraph,
@@ -234,19 +233,25 @@ export function OverviewTab({ remote, sessionId, refreshKey, defaultDiffView, t,
   const bottomOpen = selected !== null
 
   return h('div', { className: 'ggp', ref: setRootEl }, [
-    // file-diff modal (click a changed file in the bottom Changes tab)
-    renderFileDiffModal(detail.fileDiff, {
+    // file-diff dialog (click a changed file in the bottom Changes tab)
+    detail.fileDiff !== null ? h(FileDiffModal, {
+      key: 'file-diff',
+      path: detail.fileDiff.path,
+      badge: detail.fileDiff.shortHash,
       text: detail.fileDiffText,
       error: detail.fileDiffError,
       mode: detail.fileDiffMode,
       onMode: detail.setFileDiffMode,
       expanded: detail.fileDiffExpanded,
       onExpand: (expand) => { if (detail.fileDiff !== null) detail.openFileDiff(detail.fileDiff.path, detail.fileDiff.hash, detail.fileDiff.shortHash, expand) },
+      onRetry: () => { if (detail.fileDiff !== null) detail.openFileDiff(detail.fileDiff.path, detail.fileDiff.hash, detail.fileDiff.shortHash, detail.fileDiffExpanded) },
       onClose: detail.closeFileDiff,
       remote,
       sessionId,
+      imageSpec: { base: 'commit', commit: detail.fileDiff.hash },
+      compact,
       t,
-    }),
+    }) : null,
     // toolbar: search + author + date + fetch
     h('div', { key: 'tb', className: 'gp-toolbar', ref: setSearchEl }, [
       h('input', {
@@ -651,67 +656,4 @@ function renderFileTree(nodes: ReturnType<typeof buildFileTree>, cb: FileTreeCbs
   }
   walk(nodes, 0)
   return h('div', {}, rows)
-}
-
-interface FileDiffModalCbs {
-  text: string | null
-  error: boolean
-  mode: DiffMode
-  onMode: (mode: DiffMode) => void
-  expanded: boolean
-  onExpand: (expand: boolean) => void
-  onClose: () => void
-  remote: GitPanelRemote
-  sessionId: string
-  t: (key: GitKey, params?: Record<string, string | number>) => string
-}
-
-/** Centered dialog showing a file's diff within the selected commit. Portaled
- * to document.body so it floats above the whole panel; Esc / backdrop click /
- * the close button dismiss it (Esc is wired by the caller). */
-function renderFileDiffModal(
-  fileDiff: { path: string; hash: string; shortHash: string } | null,
-  cb: FileDiffModalCbs,
-): JSX.Element | null {
-  if (fileDiff === null || typeof document === 'undefined') return null
-  const { text, error, mode, onMode, expanded, onExpand, onClose, remote, sessionId, t } = cb
-  const modal = h('div', {
-    className: 'gp-modal-backdrop',
-    onClick: (e: { target: unknown; currentTarget: unknown }) => { if (e.target === e.currentTarget) onClose() },
-  }, h('div', { className: 'gp-modal', role: 'dialog', 'aria-modal': true }, [
-    h('div', { key: 'bar', className: 'gp-modal__bar' }, [
-      h('span', { key: 'fileicon', className: 'gp-modal__fileicon' }, h(FileIcon, { size: 15 })),
-      h('span', { key: 'path', className: 'gp-modal__path', title: fileDiff.path }, renderPathParts(fileDiff.path)),
-      h('span', { key: 'hash', className: 'gp-modal__hash' }, fileDiff.shortHash),
-      text !== null && text !== '' ? (() => { const s = diffSummary(text); return h('span', { key: 'sum', className: 'gp-modal__sum' }, [h('span', { key: 'a', className: 'gp-stats__add' }, `+${s.add}`), h('span', { key: 'd', className: 'gp-stats__del' }, `\u2212${s.del}`)]) })() : null,
-      h('button', {
-        key: 'expand', type: 'button',
-        className: `gp-seg__btn gp-diff__expand${expanded ? ' gp-seg__btn--active' : ''}`,
-        disabled: mode !== 'split' && mode !== 'unified',
-        title: t(expanded ? 'diff.collapse' : 'diff.expandAll'),
-        onClick: () => onExpand(!expanded),
-      }, t(expanded ? 'diff.collapse' : 'diff.expandAll')),
-      h('div', { key: 'seg', className: 'gp-seg' },
-        segButtons<DiffMode>(['unified', 'split', 'before', 'after'], mode, onMode, (m) => t(`diff.${m}` as GitKey))),
-      h(Tip, {
-        key: 'close', label: t('common.close'),
-        children: h('button', { type: 'button', className: 'gp-icon-btn gp-modal__close', onClick: onClose }, h(CloseIcon, { size: 15 })),
-      }),
-    ]),
-    h('div', { key: 'scroll', className: 'gp-modal__scroll' },
-      text === null
-        ? h('div', { className: 'gp-empty' }, error ? t('overview.diffFailed') : t('common.loading'))
-        : h(DiffView, { text, mode, path: fileDiff.path, remote, sessionId, imageSpec: { base: 'commit', commit: fileDiff.hash }, t })),
-  ]))
-  return createPortal(modal, document.body, 'file-diff-modal')
-}
-
-/** Split a path into a dimmed directory prefix + emphasized file name. */
-function renderPathParts(path: string): JSX.Element[] {
-  const slash = path.lastIndexOf('/')
-  if (slash < 0) return [h('span', { key: 'n', className: 'gp-modal__name' }, path)]
-  return [
-    h('span', { key: 'd', className: 'gp-modal__dir' }, path.slice(0, slash + 1)),
-    h('span', { key: 'n', className: 'gp-modal__name' }, path.slice(slash + 1)),
-  ]
 }

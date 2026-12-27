@@ -46,6 +46,11 @@ export function CloseIcon({ size }: IconProps): JSX.Element {
   return svg([h('path', { key: 'a', d: 'M4 4l8 8M12 4l-8 8' })], size)
 }
 
+/** Left-pointing chevron: returns from a narrow full-screen detail layer. */
+export function BackIcon({ size }: IconProps): JSX.Element {
+  return svg([h('path', { key: 'a', d: 'M10 3L5 8l5 5' })], size)
+}
+
 /** Panel-left glyph: a rounded card whose left column is filled (VS Code's
  * activity-bar icon). The mobile rail's expand/collapse toggle. */
 export function PanelLeftIcon({ size }: IconProps): JSX.Element {
