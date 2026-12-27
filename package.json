@@ -10,7 +10,8 @@
     "url": "https://github.com/bitxeno/dsh-git-plus.git"
   },
   "engines": {
-    "node": "^22.19.0 || >=24.0.0"
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": ">=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-rc.1"
   },
   "main": "lib/host/index.js",
   "types": "lib/host/index.d.ts",
@@ -36,7 +37,7 @@
   ],
   "scripts": {
     "build": "node build.mjs",
-    "deploy:local": "npm run build && rsync -a --delete --delete-excluded --exclude 'testkit.mjs' --exclude 'hookkit.mjs' lib/ ~/.dsh/profiles/web/node_modules/dsh-git-plus/lib/ && echo 'Deployed to ~/.dsh/profiles/web/node_modules/dsh-git-plus/lib — refresh the GUI to load the new client.js (restart dsh web for host-half changes)'",
+    "deploy:local": "npm run build && pnpm --dir \"$HOME/.dsh/profiles/web\" add \"link:$PWD\" && echo 'Linked dsh-git-plus into ~/.dsh/profiles/web — refresh the GUI to load the new client.js (restart dsh web for host-half changes)'",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:unit": "node build.mjs && node --test --test-force-exit test/unit/*.test.mjs",
     "test": "npm run test:unit",
@@ -44,7 +45,7 @@
   },
   "dsh": {
     "engines": {
-      "dsh": ">=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-alpha.1 <0.4.0-0"
+      "dsh": ">=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-rc.1"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -61,7 +62,7 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",
-    "@deepseek-ai/dsh-typert-protocol": ">=0.1.2-rc.1 <0.2.0-0 || >=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-alpha.1 <0.4.0-0",
+    "@deepseek-ai/dsh-typert-protocol": ">=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-rc.1",
     "@deepseek-ai/schemastery": ">=3.18.4"
   },
   "devDependencies": {

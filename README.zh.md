@@ -86,10 +86,10 @@ dsh plugin --profile web add dsh-git-plus
 npm install
 npm run check         # 类型检查 + 单元测试
 npm run build         # 重新构建 lib/（宿主 + 客户端 bundle）
-npm run deploy:local  # 把 lib/ 同步到本地 dsh profile
+npm run deploy:local  # 构建并把本仓库链接到本地 dsh profile
 ```
 
-`lib/` 随仓库提交，也是实际发布的内容；`deploy:local` 会把它同步到 `~/.dsh/profiles/web/node_modules/dsh-git-plus/lib` 供本地调试。
+`lib/` 随仓库提交，也是实际发布的内容。`deploy:local` 会把本仓库以 `link:` 方式链接到 `~/.dsh/profiles/web/node_modules/dsh-git-plus`，重新构建的 `lib/` 直接生效、无需复制；`client.js` 改动后刷新 GUI，宿主端改动后重启 `dsh web`。
 
 发布：推送一条 `chore(release): bump version to X.Y.Z` 提交——workflow 会打 `vX.Y.Z` 标签、创建 GitHub Release（发布说明由 changelogithub 生成），并在配置了 `NPM_TOKEN` secret 的情况下发布 npm。
 

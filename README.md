@@ -86,10 +86,10 @@ A Host config change needs a `dsh web` restart.
 npm install
 npm run check   # typecheck + unit tests
 npm run build   # rebuild lib/ (host + client bundles)
-npm run deploy:local  # rsync lib/ into the local dsh profile
+npm run deploy:local  # build and link this checkout into the local dsh profile
 ```
 
-`lib/` is committed and is what ships; `deploy:local` deploys it to `~/.dsh/profiles/web/node_modules/dsh-git-plus/lib` for local testing.
+`lib/` is committed and is what ships. `deploy:local` links this checkout into `~/.dsh/profiles/web/node_modules/dsh-git-plus`, so rebuilt `lib/` files are picked up directly without copying; refresh the GUI for `client.js` changes and restart `dsh web` for host-half changes.
 
 Releases: push a `chore(release): bump version to X.Y.Z` commit — the workflow tags `vX.Y.Z`, creates the GitHub release (notes via changelogithub), and publishes to npm when the `NPM_TOKEN` secret is configured.
 
