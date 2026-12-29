@@ -329,7 +329,7 @@ export function Panel({ ctx, sessionId, t }: PanelProps): JSX.Element {
     })
   })()
 
-  return h('div', { className: 'gp-panel gp-plus', 'data-conversation-composer-overlay': '' }, [
+  return h('div', { className: 'gp-panel gp-plus' }, [
     h('div', {
       key: 'body',
       className: `gp-plus__body${narrow ? ' gp-plus__body--narrow' : ''}`,

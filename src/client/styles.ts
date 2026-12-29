@@ -4,7 +4,15 @@
  */
 
 const CSS = `
-.gp-panel{display:flex;flex-direction:column;height:100%;min-height:0;color:var(--dsw-alias-label-primary);font-size:13px;position:relative;
+/* Root of the conversation.view slot. DSH 0.4 removed the
+ * data-conversation-composer-overlay mark and lets the view area grow with its
+ * content, so height:100% no longer bounds the panel: the commit list stretched
+ * it past the viewport and pushed the bottom commit-details pane out of sight.
+ * The declarations below are the documented replacement. A zero flex basis
+ * makes the panel fill the view area; the negative end margin lets it reach
+ * under the composer; the matching bottom padding keeps its own panes clear of
+ * the input bar. overflow:hidden confines scrolling to the inner lists. */
+.gp-panel{display:flex;flex-direction:column;flex:1 1 0;min-height:0;box-sizing:border-box;overflow:hidden;z-index:1;margin-block:1px calc(-1 * var(--dsh-composer-height,152px));padding-bottom:var(--dsh-composer-height,152px);color:var(--dsw-alias-label-primary);font-size:13px;position:relative;
   /* One selection language across the three list panes (Overview commits,
    * Changes rows, Files tree): primary-tinted fill + a 3px inset left bar. */
   --gp-select-bg:color-mix(in srgb,var(--dsw-alias-state-business-primary) 16%,transparent);
@@ -764,18 +772,23 @@ const CSS = `
 .gp-modal__subject{font-size:12px;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 `
 
-let injected = false
-
-/** Inject the plugin stylesheet once (idempotent, browser-only). */
+/**
+ * Inject the plugin stylesheet, or refresh the existing tag in place. A hot
+ * reload replaces this module but keeps the DOM, so a tag left by the previous
+ * build would otherwise pin the old CSS until a full page reload.
+ */
 export function ensureStyles(): void {
-  if (injected || typeof document === 'undefined') return
+  if (typeof document === 'undefined') return
   const id = 'dsh-git-plus/client.css'
-  if (document.querySelector(`style[data-plugin-css="${id}"]`) !== null) { injected = true; return }
+  const existing = document.querySelector<HTMLStyleElement>(`style[data-plugin-css="${id}"]`)
+  if (existing !== null) {
+    if (existing.textContent !== CSS) existing.textContent = CSS
+    return
+  }
   const tag = document.createElement('style')
   // data-plugin 必须等于 loader row id（安装的包名），平台侧样式回收按它定位。
   tag.dataset.plugin = 'dsh-git-plus'
   tag.dataset.pluginCss = id
   tag.textContent = CSS
   document.head.appendChild(tag)
-  injected = true
 }
